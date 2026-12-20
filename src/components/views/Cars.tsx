@@ -2,13 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { addItem, dateDaysLeft, periodicInfo, removeItem, updateItem, useData, type LogEntry, type Vehicle } from "@/lib/store";
-import { GARAGE_REPAIR_GROUPS, GARAGE_REPAIR_TEMPLATES, findArea, templateTabLabel, type RepairTemplate } from "@/lib/areas";
+import { findArea, templateTabLabel } from "@/lib/areas";
 import { fa, formatJalali, isoToJalali, todayISO } from "@/lib/jalali";
 import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, fileToResizedDataUrl, vehiclePhotoFingerprint, vehicleTitle } from "@/lib/vehicles";
 import { PHOTO_FAILED_MESSAGE, trackGeneration, useGenerating } from "@/lib/garage-image";
 import { resolveAutomaticCarPhoto, resolveManualRealCarPhoto, styleVehiclePhoto } from "@/lib/car-photo-service";
 import { CAR_TEMPLATES, DEFAULT_CAR_TEMPLATE, type CarTemplateId } from "@/lib/car-templates";
-import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, Segmented, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
+import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
 import { GarageHero, CarSilhouette } from "./GarageHero";
@@ -419,16 +419,7 @@ function LogForm({ vehicle, initial, prefill, onClose }: { vehicle: Vehicle; ini
           <Badge tone="brand">🛠️ سرویس</Badge>
           این مورد از بخش «سرویس‌های دوره‌ای» ثبت شده است؛ سرویس‌های جدید را همان‌جا ثبت کن.
         </div>
-      ) : (
-        <Segmented
-          value={f.kind}
-          onChange={(v) => set("kind", v)}
-          options={[
-            { v: "repair", label: "🔩 تعمیر" },
-            { v: "other", label: "📝 سایر" },
-          ]}
-        />
-      )}
+      ) : null}
       <Field label="شرح کار">
         <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: تعویض کمک‌فنر جلو" />
       </Field>
@@ -459,83 +450,44 @@ function LogForm({ vehicle, initial, prefill, onClose }: { vehicle: Vehicle; ini
   );
 }
 
-/* الگوهای آمادهٔ تعمیرات: بدون هیچ مورد «سرویس» چون سرویس‌ها تب مخصوص خودشان را دارند */
-function RepairTemplatePicker({ vehicle, onPick }: { vehicle: Vehicle; onPick: (t: RepairTemplate) => void }) {
+function History({ vehicle, mode = "repair", onOpenTemplates }: { vehicle: Vehicle; mode?: "repair" | "other"; onOpenTemplates?: () => void }) {
+  const isOther = mode === "other";
   const logs = useData("logs");
-  const [q, setQ] = useState("");
-  const counts = useMemo(() => {
-    const m = new Map<string, number>();
-    logs.filter((l) => l.vehicleId === vehicle.id).forEach((l) => m.set(l.title, (m.get(l.title) ?? 0) + 1));
-    return m;
-  }, [logs, vehicle.id]);
-  const needle = q.trim();
-  const groups = GARAGE_REPAIR_GROUPS.map((g) => ({ g, items: GARAGE_REPAIR_TEMPLATES.filter((t) => t.group === g.id && (!needle || t.title.includes(needle))) })).filter((x) => x.items.length > 0);
-  return (
-    <div className="space-y-4">
-      <p className="text-xs leading-6 text-muted">
-        یکی را انتخاب کن؛ فرم ثبت با همان عنوان باز می‌شود تا تاریخ، کارکرد، هزینه و تعمیرکار را تکمیل کنی. سرویس‌های دوره‌ای (روغن، فیلتر، لنت و…) در تب «سرویس‌های دوره‌ای» ثبت می‌شوند.
-      </p>
-      <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی تعمیر…" />
-      {groups.map(({ g, items }) => (
-        <div key={g.id}>
-          <div className="mb-1.5 text-xs font-bold text-muted">
-            {g.emoji} {g.label}
-          </div>
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            {items.map((t) => {
-              const n = counts.get(t.title) ?? 0;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onPick(t)}
-                  className="flex items-center gap-2 rounded-xl border border-line bg-surface2/40 px-3 py-2 text-right text-sm transition hover:border-brand hover:bg-brand-soft active:scale-[0.99]"
-                >
-                  <span className="shrink-0 text-lg">{t.emoji}</span>
-                  <span className="min-w-0 flex-1 font-medium leading-5">{t.title}</span>
-                  {n > 0 && <Badge tone="gray">{fa(n)} بار</Badge>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      {groups.length === 0 && <p className="rounded-xl bg-surface2 px-3 py-3 text-center text-xs text-muted">موردی پیدا نشد؛ از «مورد جدید» استفاده کن.</p>}
-    </div>
-  );
-}
-
-function History({ vehicle }: { vehicle: Vehicle }) {
-  const logs = useData("logs");
-  const [kind, setKind] = useState<"all" | "repair" | "other">("all");
+  const [kind, setKind] = useState<"all" | "repair">("all");
   const [edit, setEdit] = useState<LogEntry | null | undefined>(undefined);
   const [prefill, setPrefill] = useState<{ title: string; kind: LogEntry["kind"] } | undefined>(undefined);
-  const [tplOpen, setTplOpen] = useState(false);
   const list = useMemo(
-    () => logs.filter((l) => l.vehicleId === vehicle.id && (kind === "all" || l.kind === kind)).sort((a, b) => b.date.localeCompare(a.date) || (b.km ?? 0) - (a.km ?? 0)),
-    [logs, vehicle.id, kind],
+    () => logs.filter((l) => l.vehicleId === vehicle.id && (isOther ? l.kind === "other" : l.kind !== "other" && (kind === "all" || l.kind === kind))).sort((a, b) => b.date.localeCompare(a.date) || (b.km ?? 0) - (a.km ?? 0)),
+    [logs, vehicle.id, kind, isOther],
   );
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Btn onClick={() => setTplOpen(true)}>
-          <Icon name="spark" className="h-4 w-4" /> الگوهای آماده
-        </Btn>
+        {onOpenTemplates && (
+          <Btn onClick={onOpenTemplates}>
+            <Icon name="spark" className="h-4 w-4" /> الگوهای آماده
+          </Btn>
+        )}
         <Btn
           v="soft"
           onClick={() => {
-            setPrefill(undefined);
+            setPrefill({ title: "", kind: mode });
             setEdit(null);
           }}
         >
           <Icon name="plus" className="h-4 w-4" /> مورد جدید
         </Btn>
-        <select aria-label="فیلتر نوع" className={`${inputCls} !w-auto`} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-          <option value="all">همه</option>
-          <option value="repair">تعمیرات</option>
-          <option value="other">سایر</option>
-        </select>
-        <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">تعمیر را از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «مورد جدید» را بزن. سرویس‌ها در تب «سرویس‌های دوره‌ای» ثبت می‌شوند.</span>
+        {!isOther && (
+          <select aria-label="فیلتر نوع" className={`${inputCls} !w-auto`} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+            <option value="all">همه</option>
+            <option value="repair">تعمیرات</option>
+          </select>
+        )}
+        <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">
+          {isOther
+            ? "هزینه‌ای را که تعمیر یا سرویس نیست (کارواش، لوازم جانبی، خسارت و…) از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «مورد جدید» را بزن."
+            : "تعمیر را از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «مورد جدید» را بزن. سرویس‌ها در تب «سرویس‌های دوره‌ای» ثبت می‌شوند."}
+        </span>
       </div>
       <div className="relative space-y-3 before:absolute before:bottom-2 before:right-[19px] before:top-2 before:w-px before:bg-line">
         {list.map((l) => (
@@ -566,29 +518,19 @@ function History({ vehicle }: { vehicle: Vehicle }) {
       </div>
       {list.length === 0 && (
         <Empty
-          emoji="📒"
-          title="تاریخچه‌ای ثبت نشده"
-          hint="هر تعمیر را اینجا ثبت کن تا همیشه سابقهٔ خودرو دستت باشد."
+          emoji={isOther ? "📝" : "🧰"}
+          title={isOther ? "موردی ثبت نشده" : "تعمیری ثبت نشده"}
+          hint={isOther ? "هزینه‌های متفرقهٔ خودرو را اینجا ثبت کن تا کنار تعمیرات در هزینهٔ نگهداری حساب شوند." : "هر تعمیر را اینجا ثبت کن تا همیشه سابقهٔ خودرو دستت باشد."}
           action={
-            <Btn onClick={() => setTplOpen(true)}>
-              <Icon name="spark" className="h-4 w-4" /> باز کردن الگوهای آماده
-            </Btn>
+            onOpenTemplates ? (
+              <Btn onClick={onOpenTemplates}>
+                <Icon name="spark" className="h-4 w-4" /> باز کردن الگوهای آماده
+              </Btn>
+            ) : undefined
           }
         />
       )}
-      <Modal open={tplOpen} onClose={() => setTplOpen(false)} title="✨ الگوهای آمادهٔ تعمیرات">
-        {tplOpen && (
-          <RepairTemplatePicker
-            vehicle={vehicle}
-            onPick={(t) => {
-              setTplOpen(false);
-              setPrefill({ title: t.title, kind: t.kind });
-              setEdit(null);
-            }}
-          />
-        )}
-      </Modal>
-      <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش" : "ثبت تعمیر جدید"}>
+      <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش" : isOther ? "ثبت مورد جدید" : "ثبت تعمیر جدید"}>
         {edit !== undefined && <LogForm key={edit?.id ?? `new:${prefill?.title ?? ""}`} vehicle={vehicle} initial={edit ?? undefined} prefill={edit ? undefined : prefill} onClose={() => setEdit(undefined)} />}
       </Modal>
     </div>
@@ -703,7 +645,7 @@ function GarageOverview({ vehicle, onGoto }: { vehicle: Vehicle; onGoto: (tab: s
         .sort((a, b) => a.days - b.days),
     [datesAll, vehicle.id, today],
   );
-  const recent = useMemo(() => logsAll.filter((l) => l.vehicleId === vehicle.id).sort((a, b) => b.date.localeCompare(a.date)), [logsAll, vehicle.id]);
+  const recent = useMemo(() => logsAll.filter((l) => l.vehicleId === vehicle.id && l.kind !== "other").sort((a, b) => b.date.localeCompare(a.date)), [logsAll, vehicle.id]);
 
   const emptyRow = (text: string, tab: string) => (
     <button type="button" onClick={() => onGoto(tab)} className="w-full rounded-2xl bg-surface2 px-3 py-3 text-center text-xs text-muted transition hover:text-brand">
@@ -746,8 +688,8 @@ function GarageOverview({ vehicle, onGoto }: { vehicle: Vehicle; onGoto: (tab: s
         ))}
       </OverviewCard>
 
-      <OverviewCard title="آخرین تعمیرات" emoji="📒" count={recent.length} onMore={() => onGoto("history")}>
-        {recent.length === 0 && emptyRow("هنوز تعمیری ثبت نشده؛ از تب «تاریخچه تعمیرات» شروع کن.", "history")}
+      <OverviewCard title="آخرین تعمیرات" emoji="🧰" count={recent.length} onMore={() => onGoto("garage-repair")}>
+        {recent.length === 0 && emptyRow("هنوز تعمیری ثبت نشده؛ از تب «تعمیرات» شروع کن.", "garage-repair")}
         {recent.slice(0, 3).map((l) => (
           <div key={l.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
             <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{KIND_EMOJI[l.kind]}</div>
@@ -850,20 +792,28 @@ export default function Cars({
   const templateTabs = garageArea.templates.map((t) => ({
     v: t.id,
     label: templateTabLabel(t),
-    count: t.id === "garage-service" && vehicle ? alerts : getTemplateCount ? getTemplateCount(t.id, vehicle?.id) : undefined,
+    count:
+      t.id === "garage-service" && vehicle
+        ? alerts
+        : t.id === "garage-repair" || t.id === "garage-other"
+          ? vehicle
+            ? logs.filter((l) => l.vehicleId === vehicle.id && (t.id === "garage-other" ? l.kind === "other" : l.kind !== "other")).length || undefined
+            : undefined
+          : getTemplateCount
+            ? getTemplateCount(t.id, vehicle?.id)
+            : undefined,
   }));
-  /* همان نوار تب همهٔ بخش‌ها: «همه» + الگوها + (تاریخچه تعمیرات و هزینه‌ها مخصوص گاراژ) */
+  /* همان نوار تب همهٔ بخش‌ها: «همه» + الگوها (از جمله «تعمیرات» بعد از «بیمه و اسناد») + هزینه‌ها */
   const tabOptions = [
     { v: "all", label: "📋 همه", count: allCount || undefined },
     ...templateTabs,
     ...(vehicle
       ? [
-          { v: "history", label: "📒 تاریخچه تعمیرات", count: logs.filter((l) => l.vehicleId === vehicle.id).length || undefined },
           { v: "costs", label: "💸 هزینه‌ها" },
         ]
       : []),
   ];
-  const activeTab = !vehicle && (tab === "history" || tab === "costs") ? "all" : tab;
+  const activeTab = !vehicle && (tab === "garage-repair" || tab === "garage-other" || tab === "costs") ? "all" : tab;
 
   return (
     <div className="space-y-4">
@@ -952,7 +902,7 @@ export default function Cars({
         </>
       )}
 
-      {/* نوار تب‌های یکپارچهٔ گاراژ: همه + همهٔ الگوهای آماده (فعلی و آینده) + تاریخچه و هزینه‌ها */}
+      {/* نوار تب‌های یکپارچهٔ گاراژ: همه + همهٔ الگوهای آماده (فعلی و آینده) + هزینه‌ها */}
       <Tabs value={activeTab} onChange={setTab} options={tabOptions} />
 
       {activeTab === "all" && (
@@ -979,9 +929,10 @@ export default function Cars({
           {renderTemplateTab && renderTemplateTab("garage-papers", vehicle?.id)}
         </div>
       )}
-      {activeTab === "history" && vehicle && <History vehicle={vehicle} />}
+      {activeTab === "garage-other" && vehicle && <History vehicle={vehicle} mode="other" onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-other", vehicle.id) : undefined} />}
+      {activeTab === "garage-repair" && vehicle && <History vehicle={vehicle} onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-repair", vehicle.id) : undefined} />}
       {activeTab === "costs" && vehicle && <Costs vehicle={vehicle} />}
-      {activeTab !== "all" && activeTab !== "garage-service" && activeTab !== "garage-papers" && activeTab !== "history" && activeTab !== "costs" && renderTemplateTab && renderTemplateTab(activeTab, vehicle?.id)}
+      {activeTab !== "all" && activeTab !== "garage-service" && activeTab !== "garage-papers" && activeTab !== "garage-repair" && activeTab !== "garage-other" && activeTab !== "costs" && renderTemplateTab && renderTemplateTab(activeTab, vehicle?.id)}
       {activeTab === "garage-service" && !vehicle && renderTemplateTab && renderTemplateTab("garage-service", undefined)}
 
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش خودرو" : "خودروی جدید"}>

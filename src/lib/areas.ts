@@ -13,7 +13,8 @@ export type AreaTemplateItem =
   | { type: "periodic"; title: string; emoji: string; intervalDays?: number; intervalKm?: number }
   | { type: "habit"; title: string; emoji: string }
   | { type: "shop"; title: string; need?: boolean; priority?: Priority }
-  | { type: "note"; title: string; body: string };
+  | { type: "note"; title: string; body: string }
+  | { type: "repair"; title: string; emoji: string; group: string; kind?: "repair" | "other" };
 
 export type AreaTemplate = {
   id: string;
@@ -38,6 +39,68 @@ export type Area = {
   taskCategory: string;
   templates: AreaTemplate[];
 };
+
+/* ---------- الگوهای آمادهٔ «تعمیرات» گاراژ ----------
+ * عمداً هیچ مورد «سرویس» (روغن، فیلتر، لنت، تسمه، باتری، لاستیک و…) اینجا نیست؛
+ * سرویس‌ها تب مخصوص خودشان را دارند (garage-service). این فهرست فقط تعمیرات و کارهای غیرسرویسی است. */
+export type RepairTemplate = { id: string; emoji: string; title: string; group: string; kind: "repair" | "other" };
+
+export const GARAGE_REPAIR_GROUPS: { id: string; label: string; emoji: string }[] = [
+  { id: "engine", label: "موتور و گیربکس", emoji: "⚙️" },
+  { id: "chassis", label: "ترمز، تعلیق و فرمان", emoji: "🛞" },
+  { id: "electric", label: "برق و الکترونیک", emoji: "🔌" },
+  { id: "body", label: "بدنه و شیشه", emoji: "🚘" },
+  { id: "cabin", label: "کابین و تهویه", emoji: "❄️" },
+  { id: "care", label: "نگهداری و ظاهر خودرو", emoji: "🫧" },
+  { id: "gear", label: "لوازم جانبی و تجهیزات", emoji: "🔌" },
+  { id: "legal", label: "خسارت، اسناد و هزینه‌های متفرقه", emoji: "🗂️" },
+];
+
+export const GARAGE_REPAIR_TEMPLATES: RepairTemplate[] = [
+  { id: "r-engine", emoji: "🔩", title: "تعمیر موتور (اورهال)", group: "engine", kind: "repair" },
+  { id: "r-head-gasket", emoji: "🧱", title: "تعویض واشر سرسیلندر", group: "engine", kind: "repair" },
+  { id: "r-gearbox", emoji: "⚙️", title: "تعمیر یا تعویض گیربکس", group: "engine", kind: "repair" },
+  { id: "r-clutch", emoji: "🦶", title: "تعویض دیسک و صفحه کلاچ", group: "engine", kind: "repair" },
+  { id: "r-radiator", emoji: "🌡️", title: "تعمیر یا تعویض رادیاتور", group: "engine", kind: "repair" },
+  { id: "r-water-pump", emoji: "💧", title: "تعویض واتر پمپ", group: "engine", kind: "repair" },
+  { id: "r-fuel-pump", emoji: "⛽", title: "تعمیر یا تعویض پمپ بنزین", group: "engine", kind: "repair" },
+  { id: "r-shock", emoji: "🧲", title: "تعویض کمک‌فنر", group: "chassis", kind: "repair" },
+  { id: "r-suspension", emoji: "🔧", title: "تعمیر جلوبندی و بوش طبق", group: "chassis", kind: "repair" },
+  { id: "r-ball-joint", emoji: "🔗", title: "تعویض سیبک و میل‌موج‌گیر", group: "chassis", kind: "repair" },
+  { id: "r-steering", emoji: "🎡", title: "تعمیر سیستم فرمان", group: "chassis", kind: "repair" },
+  { id: "r-brake-disc", emoji: "🛑", title: "تعویض دیسک یا کاسهٔ ترمز", group: "chassis", kind: "repair" },
+  { id: "r-electric", emoji: "⚡", title: "تعمیر سیستم برق", group: "electric", kind: "repair" },
+  { id: "r-diag", emoji: "🖥️", title: "دیاگ و عیب‌یابی", group: "electric", kind: "repair" },
+  { id: "r-alternator", emoji: "🔋", title: "تعویض دینام یا استارت", group: "electric", kind: "repair" },
+  { id: "r-sensor", emoji: "📡", title: "تعویض سنسور (اکسیژن، دور موتور و…)", group: "electric", kind: "repair" },
+  { id: "r-airbag", emoji: "🎈", title: "تعمیر ایربگ و سیستم ایمنی", group: "electric", kind: "repair" },
+  { id: "r-paint", emoji: "🎨", title: "صافکاری و نقاشی", group: "body", kind: "repair" },
+  { id: "r-polish", emoji: "✨", title: "رفع خش و پولیش", group: "body", kind: "repair" },
+  { id: "r-windshield", emoji: "🪟", title: "تعویض شیشهٔ جلو", group: "body", kind: "repair" },
+  { id: "r-window", emoji: "🔼", title: "تعمیر شیشه‌بالابر و قفل درب", group: "body", kind: "repair" },
+  { id: "r-mirror", emoji: "🪞", title: "تعویض آینهٔ بغل یا سپر", group: "body", kind: "repair" },
+  { id: "r-ac", emoji: "❄️", title: "تعمیر کولر (کمپرسور)", group: "cabin", kind: "repair" },
+  { id: "r-heater", emoji: "🔥", title: "تعمیر بخاری و فن", group: "cabin", kind: "repair" },
+];
+
+/* الگوهای آمادهٔ تب «سایر» گاراژ: هزینه‌ها و کارهای غیرتعمیری (نگهداری ظاهر، لوازم جانبی، خسارت و اسناد) */
+export const GARAGE_OTHER_TEMPLATES: RepairTemplate[] = [
+  { id: "o-wash", emoji: "🫧", title: "کارواش و دیتیلینگ", group: "care", kind: "other" },
+  { id: "o-ceramic", emoji: "🛡️", title: "سرامیک یا PPF بدنه", group: "care", kind: "other" },
+  { id: "o-engine-wash", emoji: "🚿", title: "شست‌وشوی موتور و زیر شاسی", group: "care", kind: "other" },
+  { id: "o-interior", emoji: "🧼", title: "نظافت و ضدعفونی داخل کابین", group: "care", kind: "other" },
+  { id: "o-rustproof", emoji: "🧪", title: "ضدزنگ و ضدسنگ کف", group: "care", kind: "other" },
+  { id: "o-gps", emoji: "📍", title: "نصب ردیاب یا دوربین", group: "gear", kind: "other" },
+  { id: "o-audio", emoji: "🔊", title: "نصب سیستم صوتی و مالتی‌مدیا", group: "gear", kind: "other" },
+  { id: "o-alarm", emoji: "🔐", title: "نصب دزدگیر یا قفل فرمان", group: "gear", kind: "other" },
+  { id: "o-film", emoji: "🕶️", title: "نصب فیلم ضدآفتاب شیشه", group: "gear", kind: "other" },
+  { id: "o-cover", emoji: "🪑", title: "روکش صندلی و کفپوش", group: "gear", kind: "other" },
+  { id: "o-gas", emoji: "⛽", title: "نصب یا تست مخزن گازسوز (CNG/LPG)", group: "gear", kind: "other" },
+  { id: "o-accident", emoji: "💥", title: "خسارت و تصادف", group: "legal", kind: "other" },
+  { id: "o-plate", emoji: "🪪", title: "تعویض پلاک / اسناد", group: "legal", kind: "other" },
+  { id: "o-parking", emoji: "🅿️", title: "اجارهٔ پارکینگ", group: "legal", kind: "other" },
+  { id: "o-fine", emoji: "🧾", title: "پرداخت جریمه و خلافی", group: "legal", kind: "other" },
+];
 
 export const AREAS: Area[] = [
   {
@@ -93,6 +156,22 @@ export const AREAS: Area[] = [
           { type: "task", title: "پرداخت خلافی خودرو", priority: 2 },
           { type: "task", title: "به‌روزرسانی کارت خودرو در اپلیکیشن راهور", priority: 3 },
         ],
+      },
+      {
+        id: "garage-repair",
+        title: "تعمیرات خودرو",
+        shortLabel: "تعمیرات",
+        emoji: "🧰",
+        hint: "موتور و گیربکس، ترمز و تعلیق، برق، بدنه و کابین؛ هر مورد با تاریخ، کارکرد و هزینه در تعمیرات خودرو ثبت می‌شود",
+        items: GARAGE_REPAIR_TEMPLATES.map((t) => ({ type: "repair" as const, title: t.title, emoji: t.emoji, group: t.group, kind: "repair" as const })),
+      },
+      {
+        id: "garage-other",
+        title: "سایر هزینه‌ها",
+        shortLabel: "سایر",
+        emoji: "📝",
+        hint: "کارواش و سرامیک، نصب لوازم جانبی، خسارت و اسناد و هزینه‌های متفرقه؛ هر مورد با تاریخ، کارکرد و هزینه ثبت می‌شود",
+        items: GARAGE_OTHER_TEMPLATES.map((t) => ({ type: "repair" as const, title: t.title, emoji: t.emoji, group: t.group, kind: "other" as const })),
       },
       {
         id: "garage-winter",
@@ -686,52 +765,6 @@ export function getHabitSuggestions(): [string, string][] {
   }
   return out;
 }
-
-/* ---------- الگوهای آمادهٔ «تاریخچه تعمیرات» گاراژ ----------
- * عمداً هیچ مورد «سرویس» (روغن، فیلتر، لنت، تسمه، باتری، لاستیک و…) اینجا نیست؛
- * سرویس‌ها تب مخصوص خودشان را دارند (garage-service). این فهرست فقط تعمیرات و کارهای غیرسرویسی است. */
-export type RepairTemplate = { id: string; emoji: string; title: string; group: string; kind: "repair" | "other" };
-
-export const GARAGE_REPAIR_GROUPS: { id: string; label: string; emoji: string }[] = [
-  { id: "engine", label: "موتور و گیربکس", emoji: "⚙️" },
-  { id: "chassis", label: "ترمز، تعلیق و فرمان", emoji: "🛞" },
-  { id: "electric", label: "برق و الکترونیک", emoji: "🔌" },
-  { id: "body", label: "بدنه و شیشه", emoji: "🚘" },
-  { id: "cabin", label: "کابین و تهویه", emoji: "❄️" },
-  { id: "other", label: "سایر هزینه‌ها", emoji: "📝" },
-];
-
-export const GARAGE_REPAIR_TEMPLATES: RepairTemplate[] = [
-  { id: "r-engine", emoji: "🔩", title: "تعمیر موتور (اورهال)", group: "engine", kind: "repair" },
-  { id: "r-head-gasket", emoji: "🧱", title: "تعویض واشر سرسیلندر", group: "engine", kind: "repair" },
-  { id: "r-gearbox", emoji: "⚙️", title: "تعمیر یا تعویض گیربکس", group: "engine", kind: "repair" },
-  { id: "r-clutch", emoji: "🦶", title: "تعویض دیسک و صفحه کلاچ", group: "engine", kind: "repair" },
-  { id: "r-radiator", emoji: "🌡️", title: "تعمیر یا تعویض رادیاتور", group: "engine", kind: "repair" },
-  { id: "r-water-pump", emoji: "💧", title: "تعویض واتر پمپ", group: "engine", kind: "repair" },
-  { id: "r-fuel-pump", emoji: "⛽", title: "تعمیر یا تعویض پمپ بنزین", group: "engine", kind: "repair" },
-  { id: "r-shock", emoji: "🧲", title: "تعویض کمک‌فنر", group: "chassis", kind: "repair" },
-  { id: "r-suspension", emoji: "🔧", title: "تعمیر جلوبندی و بوش طبق", group: "chassis", kind: "repair" },
-  { id: "r-ball-joint", emoji: "🔗", title: "تعویض سیبک و میل‌موج‌گیر", group: "chassis", kind: "repair" },
-  { id: "r-steering", emoji: "🎡", title: "تعمیر سیستم فرمان", group: "chassis", kind: "repair" },
-  { id: "r-brake-disc", emoji: "🛑", title: "تعویض دیسک یا کاسهٔ ترمز", group: "chassis", kind: "repair" },
-  { id: "r-electric", emoji: "⚡", title: "تعمیر سیستم برق", group: "electric", kind: "repair" },
-  { id: "r-diag", emoji: "🖥️", title: "دیاگ و عیب‌یابی", group: "electric", kind: "repair" },
-  { id: "r-alternator", emoji: "🔋", title: "تعویض دینام یا استارت", group: "electric", kind: "repair" },
-  { id: "r-sensor", emoji: "📡", title: "تعویض سنسور (اکسیژن، دور موتور و…)", group: "electric", kind: "repair" },
-  { id: "r-airbag", emoji: "🎈", title: "تعمیر ایربگ و سیستم ایمنی", group: "electric", kind: "repair" },
-  { id: "r-paint", emoji: "🎨", title: "صافکاری و نقاشی", group: "body", kind: "repair" },
-  { id: "r-polish", emoji: "✨", title: "رفع خش و پولیش", group: "body", kind: "repair" },
-  { id: "r-windshield", emoji: "🪟", title: "تعویض شیشهٔ جلو", group: "body", kind: "repair" },
-  { id: "r-window", emoji: "🔼", title: "تعمیر شیشه‌بالابر و قفل درب", group: "body", kind: "repair" },
-  { id: "r-mirror", emoji: "🪞", title: "تعویض آینهٔ بغل یا سپر", group: "body", kind: "repair" },
-  { id: "r-ac", emoji: "❄️", title: "تعمیر کولر (کمپرسور)", group: "cabin", kind: "repair" },
-  { id: "r-heater", emoji: "🔥", title: "تعمیر بخاری و فن", group: "cabin", kind: "repair" },
-  { id: "o-wash", emoji: "🫧", title: "کارواش و دیتیلینگ", group: "other", kind: "other" },
-  { id: "o-ceramic", emoji: "🛡️", title: "سرامیک یا PPF بدنه", group: "other", kind: "other" },
-  { id: "o-gps", emoji: "📍", title: "نصب ردیاب یا دوربین", group: "other", kind: "other" },
-  { id: "o-accident", emoji: "💥", title: "خسارت و تصادف", group: "other", kind: "other" },
-  { id: "o-plate", emoji: "🪪", title: "تعویض پلاک / اسناد", group: "other", kind: "other" },
-];
 
 export const AREA_IDS = AREAS.map((a) => a.id);
 
