@@ -3,6 +3,8 @@ import { useMemo, useState } from "react";
 import { addItem, removeItem, updateItem, useData, type Note } from "@/lib/store";
 import { formatJalali } from "@/lib/jalali";
 import { Btn, Empty, Fab, Field, Form, Icon, Modal, PageHeader, confirmDelete, inputCls } from "../ui";
+import { ItemDetailFields } from "../ItemFields";
+import { cleanDetails } from "@/lib/item-fields";
 
 const COLORS: Record<string, string> = {
   default: "bg-surface border-line",
@@ -16,12 +18,12 @@ const DOT: Record<string, string> = { default: "bg-slate-300", yellow: "bg-amber
 const COLOR_LABEL: Record<string, string> = { default: "پیش‌فرض", yellow: "زرد", green: "سبز", blue: "آبی", pink: "صورتی", purple: "بنفش" };
 
 function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void }) {
-  const [f, setF] = useState({ title: initial?.title ?? "", body: initial?.body ?? "", color: initial?.color ?? "default", pinned: initial?.pinned ?? false });
+  const [f, setF] = useState({ title: initial?.title ?? "", body: initial?.body ?? "", color: initial?.color ?? "default", pinned: initial?.pinned ?? false, details: (initial?.details ?? {}) as Record<string, string> });
   return (
     <Form
       onSubmit={() => {
         if (!f.title.trim() && !f.body.trim()) return;
-        const data = { ...f, updatedAt: new Date().toISOString() };
+        const data = { ...f, details: cleanDetails(f.details), updatedAt: new Date().toISOString() };
         if (initial) updateItem("notes", initial.id, data);
         else addItem("notes", data);
         onClose();
@@ -48,6 +50,7 @@ function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void })
       <Field label="متن یادداشت">
         <textarea rows={8} className={inputCls} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
       </Field>
+      <ItemDetailFields title={f.title} values={f.details} onChange={(k, v) => setF({ ...f, details: { ...f.details, [k]: v } })} />
       <div className="flex items-center justify-between">
         <div className="flex gap-2">
           {Object.keys(COLORS).map((c) => (

@@ -6,6 +6,8 @@ import { isLicenseTitle, licenseValidityYears, LEGACY_LICENSE_VALIDITY_YEARS, NE
 import { addJalaliMonths, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, PhotoField, confirmDelete, inputCls, toast, toman } from "../ui";
+import { ItemDetailFields } from "../ItemFields";
+import { cleanDetails } from "@/lib/item-fields";
 
 export const DATE_CATS: Record<DateCategory, { label: string; emoji: string }> = {
   birthday: { label: "تولد / سالگرد", emoji: "🎂" },
@@ -54,6 +56,7 @@ export function DateForm({
     notes: initial?.notes ?? "",
     vehicleId: initial?.vehicleId ?? vehicleId ?? "",
     photo: initial?.photo,
+    details: (initial?.details ?? {}) as Record<string, string>,
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const license = isLicenseTitle(f.title);
@@ -64,6 +67,7 @@ export function DateForm({
         const data = {
           ...f,
           date: f.date,
+          details: cleanDetails(f.details),
           title: f.title.trim(),
           vehicleId: f.vehicleId || null,
           repeatYearly: license ? false : f.repeatYearly,
@@ -143,6 +147,7 @@ export function DateForm({
       <Field label="یادداشت">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="شماره سند، توضیح…" />
       </Field>
+      <ItemDetailFields title={f.title} values={f.details} onChange={(k, v) => set("details", { ...f.details, [k]: v })} />
       <PhotoField value={f.photo} onChange={(photo) => set("photo", photo)} />
     </Form>
   );
