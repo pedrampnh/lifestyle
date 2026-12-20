@@ -7,8 +7,6 @@ import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
 import { Badge, Btn, DateInput, Field, Icon, NumInput, PhotoField, Segmented, inputCls, money, toast } from "../ui";
 import { BankCardForm } from "./BankCards";
-import { ItemDetailFields } from "../ItemFields";
-import { cleanDetails } from "@/lib/item-fields";
 
 /* پنجرهٔ واحد افزودن مورد
  * - همهٔ الگوهای یک بخش از همین‌جا در دسترس‌اند (چیپ‌های بالای پنجره)
@@ -41,8 +39,6 @@ const PRIORITY_OPTS: { v: Priority; label: string }[] = [
 ];
 
 type Override = {
-  /* فیلدهای اختصاصی هر مورد (کلید → مقدار) */
-  details?: Record<string, string>;
   title?: string;
   emoji?: string;
   /* یادآور تاریخ */
@@ -201,11 +197,6 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
 
   const ovOf = (key: string): Override => overrides[key] ?? {};
   const patch = (key: string, p: Override) => setOverrides((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), ...p } }));
-  const setDetail = (key: string, field: string, value: string) =>
-    setOverrides((prev) => {
-      const cur = prev[key] ?? {};
-      return { ...prev, [key]: { ...cur, details: { ...(cur.details ?? {}), [field]: value } } };
-    });
 
   /* با خالی بودن جستجو فقط موارد تب فعلی، وگرنه همهٔ موارد این بخش نمایش داده می‌شوند */
   const entries = useMemo<Entry[]>(() => {
@@ -255,7 +246,6 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             repeat: o.repeat ?? it.repeat ?? "none",
             due: o.due,
             subtasks: [],
-            details: cleanDetails(o.details),
             areaTab: tab.id,
           });
           break;
@@ -269,7 +259,6 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             validityYears: isLicenseTitle(title) ? o.validityYears ?? it.validityYears ?? NEW_LICENSE_VALIDITY_YEARS : undefined,
             amount: o.amount ?? it.amount,
             vehicleId: vehicle ? vehicle.id : undefined,
-            details: cleanDetails(o.details),
             areaTab: tab.id,
           });
           break;
@@ -287,7 +276,6 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
               intervalDays: o.intervalDays ?? it.intervalDays,
               lastDate: o.lastDate ?? today,
               lastKm: o.lastKm ?? vehicle.odometer,
-              details: cleanDetails(o.details),
               areaTab: tab.id,
             });
           } else {
@@ -296,13 +284,12 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
               emoji: o.emoji ?? it.emoji,
               intervalDays: o.intervalDays ?? it.intervalDays,
               lastDate: o.lastDate ?? today,
-              details: cleanDetails(o.details),
               areaTab: tab.id,
             });
           }
           break;
         case "habit":
-          id = addItem("habits", { title, emoji: o.emoji ?? it.emoji, days: [], details: cleanDetails(o.details), areaTab: tab.id });
+          id = addItem("habits", { title, emoji: o.emoji ?? it.emoji, days: [], areaTab: tab.id });
           break;
         case "shop":
           id = addItem("shop", {
@@ -312,12 +299,11 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             priority: o.priority ?? it.priority ?? 2,
             kind: (o.need ?? !!it.need) ? "need" : "wish",
             bought: false,
-            details: cleanDetails(o.details),
             areaTab: tab.id,
           });
           break;
         case "note":
-          id = addItem("notes", { title, body: o.body ?? it.body, color: "default", pinned: false, updatedAt: now, details: cleanDetails(o.details), areaTab: tab.id });
+          id = addItem("notes", { title, body: o.body ?? it.body, color: "default", pinned: false, updatedAt: now, areaTab: tab.id });
           break;
         case "repair": {
           const date = o.date ?? today;
@@ -332,7 +318,6 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             km: vehicle ? km : undefined,
             cost: o.cost,
             place: o.place?.trim() || undefined,
-            details: cleanDetails(o.details),
           });
           if (o.cost) {
             const txnId = addItem("txns", {
@@ -537,7 +522,6 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
               {isOpen && (
                 <div className="space-y-3 border-t border-line/70 px-3 py-3 anim-fade">
                   <ItemEditor it={it} o={o} onPatch={(p) => patch(key, p)} isGarage={isGarage} vehicleOdometer={vehicle?.odometer} />
-                  <ItemDetailFields title={it.title} values={o.details} onChange={(k, v) => setDetail(key, k, v)} />
                   <div className="flex items-center justify-between gap-2">
                     {tuned ? (
                       <button type="button" onClick={() => setOverrides((prev) => { const n = { ...prev }; delete n[key]; return n; })} className="text-[11px] text-muted hover:text-red-500">

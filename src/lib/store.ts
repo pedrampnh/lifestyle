@@ -10,8 +10,6 @@ export type Priority = 1 | 2 | 3;
 export type Repeat = "none" | "daily" | "weekly" | "monthly" | "yearly";
 
 export type Task = {
-  /** مشخصات مخصوص الگو (فیلدهای اختصاصی هر مورد؛ کلید → مقدار) */
-  details?: Record<string, string>;
   id: string;
   title: string;
   notes?: string;
@@ -58,8 +56,6 @@ export type Vehicle = {
   createdAt: string;
 };
 export type Periodic = {
-  /** مشخصات مخصوص الگو (فیلدهای اختصاصی هر مورد) */
-  details?: Record<string, string>;
   id: string;
   vehicleId?: string | null;
   title: string;
@@ -73,8 +69,6 @@ export type Periodic = {
   createdAt: string;
 };
 export type LogEntry = {
-  /** مشخصات مخصوص الگوی تعمیر/سایر (فیلدهای اختصاصی هر مورد) */
-  details?: Record<string, string>;
   id: string;
   /** خالی بودن یعنی مورد هنوز به خودروی خاصی متصل نشده است. */
   vehicleId?: string | null;
@@ -95,8 +89,6 @@ export type LogEntry = {
 };
 export type DateCategory = "insurance" | "inspection" | "bill" | "birthday" | "document" | "installment" | "other";
 export type ImportantDate = {
-  /** مشخصات مخصوص الگو (فیلدهای اختصاصی هر مورد) */
-  details?: Record<string, string>;
   id: string;
   title: string;
   date: string;
@@ -117,8 +109,6 @@ export type ImportantDate = {
   createdAt: string;
 };
 export type ShopItem = {
-  /** مشخصات مخصوص الگو (فیلدهای اختصاصی هر مورد) */
-  details?: Record<string, string>;
   id: string;
   title: string;
   price?: number;
@@ -135,9 +125,7 @@ export type ShopItem = {
   areaTab?: string;
   createdAt: string;
 };
-export type Habit = {
-  /** مشخصات مخصوص الگو (فیلدهای اختصاصی هر مورد) */
-  details?: Record<string, string>; id: string; title: string; emoji: string; days: string[]; areaTab?: string; createdAt: string };
+export type Habit = { id: string; title: string; emoji: string; days: string[]; areaTab?: string; createdAt: string };
 export type Txn = {
   id: string;
   type: "income" | "expense";
@@ -157,9 +145,7 @@ export type Debt = {
   settled: boolean;
   createdAt: string;
 };
-export type Note = {
-  /** مشخصات مخصوص الگو (فیلدهای اختصاصی هر مورد) */
-  details?: Record<string, string>; id: string; title: string; body: string; color: string; pinned: boolean; areaTab?: string; createdAt: string; updatedAt: string };
+export type Note = { id: string; title: string; body: string; color: string; pinned: boolean; areaTab?: string; createdAt: string; updatedAt: string };
 export type BankCard = {
   id: string;
   /** نام بانک (مثلاً ملت، ملی ایران، سامان…) */

@@ -9,8 +9,6 @@ import { PHOTO_FAILED_MESSAGE, trackGeneration, useGenerating } from "@/lib/gara
 import { resolveAutomaticCarPhoto, resolveManualRealCarPhoto, styleVehiclePhoto } from "@/lib/car-photo-service";
 import { CAR_TEMPLATES, DEFAULT_CAR_TEMPLATE, type CarTemplateId } from "@/lib/car-templates";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
-import { ItemDetailFields } from "../ItemFields";
-import { cleanDetails } from "@/lib/item-fields";
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
 import { GarageHero, CarSilhouette } from "./GarageHero";
@@ -386,7 +384,6 @@ export function LogForm({
     km: initial?.km ?? (initialVehicleId ? vehicle?.odometer : undefined),
     cost: initial?.cost,
     place: initial?.place ?? "",
-    details: (initial?.details ?? {}) as Record<string, string>,
     notes: initial?.notes ?? "",
   });
   const [toMoney, setToMoney] = useState(!initial);
@@ -410,7 +407,6 @@ export function LogForm({
           templateTitle: f.templateTitle || undefined,
           vehicleId: f.vehicleId || null,
           km: f.vehicleId ? f.km : undefined,
-          details: cleanDetails(f.details),
         };
         if (initial) {
           updateItem("logs", initial.id, data);
@@ -500,7 +496,6 @@ export function LogForm({
       <Field label="توضیحات">
         <textarea rows={2} className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
-      <ItemDetailFields title={f.templateTitle || f.title} values={f.details} onChange={(k, v) => set("details", { ...f.details, [k]: v })} />
       {!initial && !!f.cost && (
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={toMoney} onChange={(e) => setToMoney(e.target.checked)} />

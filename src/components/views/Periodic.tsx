@@ -4,8 +4,6 @@ import { addItem, periodicInfo, removeItem, updateItem, useData, type Periodic, 
 import { getGeneralPeriodicTemplates, getVehiclePeriodicTemplates, type PeriodicTemplateEntry } from "@/lib/areas";
 import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, Modal, NumInput, PageHeader, Progress, confirmDelete, inputCls, money, toast } from "../ui";
-import { ItemDetailFields } from "../ItemFields";
-import { cleanDetails } from "@/lib/item-fields";
 
 export const VEHICLE_TPL: PeriodicTemplateEntry[] = getVehiclePeriodicTemplates();
 export const GENERAL_TPL: PeriodicTemplateEntry[] = getGeneralPeriodicTemplates();
@@ -78,7 +76,6 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
     lastDate: initial?.lastDate ?? (todayISO() as string | undefined),
     lastKm: initial?.lastKm,
     notes: initial?.notes ?? "",
-    details: (initial?.details ?? {}) as Record<string, string>,
   });
   const vehicles = useData("vehicles");
   const v = vehicles.find((x) => x.id === vehicleId);
@@ -88,7 +85,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
       onSubmit={() => {
         if (!f.title.trim()) return;
         if (!f.intervalDays && !f.intervalKm) return toast("حداقل یکی از دوره‌ها (روز یا کیلومتر) را وارد کنید");
-        const data = { ...f, title: f.title.trim(), vehicleId, lastKm: vehicleId ? (f.lastKm ?? v?.odometer) : undefined, details: cleanDetails(f.details) };
+        const data = { ...f, title: f.title.trim(), vehicleId, lastKm: vehicleId ? (f.lastKm ?? v?.odometer) : undefined };
         if (initial) updateItem("periodic", initial.id, data);
         else addItem("periodic", data);
         onClose();
@@ -138,7 +135,6 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
       <Field label="یادداشت">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
-      <ItemDetailFields title={f.title} values={f.details} onChange={(k, v) => set("details", { ...f.details, [k]: v })} />
     </Form>
   );
 }
@@ -146,7 +142,6 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
 function TemplatePicker({ vehicleId, existing, onClose, onManual }: { vehicleId: string | null; existing: string[]; onClose: () => void; onManual?: () => void }) {
   const tpl = vehicleId ? VEHICLE_TPL : GENERAL_TPL;
   const [sel, setSel] = useState<string[]>([]);
-  const [det, setDet] = useState<Record<string, Record<string, string>>>({});
   const vehicles = useData("vehicles");
   const v = vehicles.find((x) => x.id === vehicleId);
   return (
@@ -177,20 +172,12 @@ function TemplatePicker({ vehicleId, existing, onClose, onManual }: { vehicleId:
           );
         })}
       </div>
-      {sel.map((title) => (
-        <ItemDetailFields
-          key={title}
-          title={title}
-          values={det[title]}
-          onChange={(k, val) => setDet((p) => ({ ...p, [title]: { ...(p[title] ?? {}), [k]: val } }))}
-        />
-      ))}
       <Btn
         className="w-full"
         disabled={!sel.length}
         onClick={() => {
           tpl.filter((t) => sel.includes(t.title)).forEach((t) =>
-            addItem("periodic", { vehicleId, title: t.title, emoji: t.emoji, intervalKm: vehicleId ? t.km : undefined, intervalDays: t.days ?? (vehicleId ? undefined : 365), lastDate: todayISO(), lastKm: v?.odometer, details: cleanDetails(det[t.title]) }),
+            addItem("periodic", { vehicleId, title: t.title, emoji: t.emoji, intervalKm: vehicleId ? t.km : undefined, intervalDays: t.days ?? (vehicleId ? undefined : 365), lastDate: todayISO(), lastKm: v?.odometer }),
           );
           toast(`${fa(sel.length)} مورد اضافه شد`);
           onClose();

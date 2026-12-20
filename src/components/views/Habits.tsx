@@ -4,8 +4,6 @@ import { addItem, removeItem, toggleHabitDay, updateItem, useData, type Habit } 
 import { getHabitSuggestions } from "@/lib/areas";
 import { WEEKDAYS_SHORT, addDays, fa, formatJalali, todayISO, weekdayIndex } from "@/lib/jalali";
 import { Btn, Card, Empty, Fab, Field, Form, Icon, IconBtn, Modal, PageHeader, Stat, confirmDelete, inputCls } from "../ui";
-import { ItemDetailFields } from "../ItemFields";
-import { cleanDetails } from "@/lib/item-fields";
 
 const SUGGEST = getHabitSuggestions();
 
@@ -23,13 +21,12 @@ export function streakOf(days: string[], today = todayISO()) {
 function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void }) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [emoji, setEmoji] = useState(initial?.emoji ?? "✅");
-  const [details, setDetails] = useState<Record<string, string>>((initial?.details ?? {}) as Record<string, string>);
   return (
     <Form
       onSubmit={() => {
         if (!title.trim()) return;
-        if (initial) updateItem("habits", initial.id, { title: title.trim(), emoji, details: cleanDetails(details) });
-        else addItem("habits", { title: title.trim(), emoji, days: [], details: cleanDetails(details) });
+        if (initial) updateItem("habits", initial.id, { title: title.trim(), emoji });
+        else addItem("habits", { title: title.trim(), emoji, days: [] });
         onClose();
       }}
       extra={
@@ -56,7 +53,6 @@ function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void 
           <input autoFocus required className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
       </div>
-      <ItemDetailFields title={title} values={details} onChange={(k, v) => setDetails((p) => ({ ...p, [k]: v }))} />
       {!initial && (
         <div className="flex flex-wrap gap-1.5">
           {SUGGEST.map(([e, t]) => (

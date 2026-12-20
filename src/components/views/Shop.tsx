@@ -3,8 +3,6 @@ import { useMemo, useState } from "react";
 import { addItem, buyItem, removeItem, updateItem, useData, type Priority, type ShopItem } from "@/lib/store";
 import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, Empty, Fab, Field, Form, Icon, Modal, NumInput, PageHeader, PRIORITY, Segmented, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
-import { ItemDetailFields } from "../ItemFields";
-import { cleanDetails } from "@/lib/item-fields";
 
 function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need" | "wish"; onClose: () => void }) {
   const [f, setF] = useState({
@@ -16,14 +14,13 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
     link: initial?.link ?? "",
     notes: initial?.notes ?? "",
     kind: initial?.kind ?? kind,
-    details: (initial?.details ?? {}) as Record<string, string>,
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   return (
     <Form
       onSubmit={() => {
         if (!f.title.trim()) return;
-        const data = { ...f, title: f.title.trim(), qty: f.qty || 1, details: cleanDetails(f.details) };
+        const data = { ...f, title: f.title.trim(), qty: f.qty || 1 };
         if (initial) {
           updateItem("shop", initial.id, data);
           if (initial.txnId) {
@@ -95,7 +92,6 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
       <Field label="توضیحات (مدل، رنگ، سایز…)">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
-      <ItemDetailFields title={f.title} values={f.details} onChange={(k, v) => set("details", { ...f.details, [k]: v })} />
     </Form>
   );
 }

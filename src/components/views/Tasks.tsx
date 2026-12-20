@@ -4,8 +4,6 @@ import { clearIntent, peekIntent } from "@/lib/nav";
 import { addItem, removeItem, toggleTask, updateItem, uid, useData, useStore, type Priority, type Repeat, type Task } from "@/lib/store";
 import { diffDays, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { Badge, Btn, DateInput, Empty, Fab, Field, Form, Icon, IconBtn, Modal, PageHeader, PRIORITY, Segmented, Tabs, confirmDelete, inputCls, toast } from "../ui";
-import { ItemDetailFields } from "../ItemFields";
-import { cleanDetails } from "@/lib/item-fields";
 
 const REPEATS: { v: Repeat; label: string }[] = [
   { v: "none", label: "یک‌بار" },
@@ -111,7 +109,7 @@ function TaskForm({
     <Form
       onSubmit={() => {
         if (!f.title.trim()) return;
-        const data = { ...f, title: f.title.trim(), time: f.time || undefined, details: cleanDetails(f.details) };
+        const data = { ...f, title: f.title.trim(), time: f.time || undefined };
         if (initial) updateItem("tasks", initial.id, data);
         else addItem("tasks", data);
         toast(initial ? "ذخیره شد" : "کار جدید اضافه شد");
@@ -169,7 +167,6 @@ function TaskForm({
       <Field label="تکرار" hint={f.repeat !== "none" && !f.due ? "برای تکرار، تاریخ را مشخص کنید" : undefined}>
         <Segmented<Repeat> value={f.repeat} onChange={(v) => set("repeat", v)} options={REPEATS} />
       </Field>
-      <ItemDetailFields title={f.title} values={f.details} onChange={(k, v) => set("details", { ...f.details, [k]: v })} />
       <Field label="زیرکارها">
         <div className="space-y-1.5">
           {f.subtasks.map((s) => (
