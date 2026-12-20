@@ -1,0 +1,213 @@
+"use client";
+import { useMemo, useState } from "react";
+import { addItem, buyItem, removeItem, updateItem, useData, type Priority, type ShopItem } from "@/lib/store";
+import { fa, formatJalali, todayISO } from "@/lib/jalali";
+import { Badge, Btn, Card, Empty, Fab, Field, Form, Icon, Modal, NumInput, PageHeader, PRIORITY, Segmented, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
+
+function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need" | "wish"; onClose: () => void }) {
+  const [f, setF] = useState({
+    title: initial?.title ?? "",
+    price: initial?.price,
+    qty: initial?.qty ?? 1,
+    priority: (initial?.priority ?? 1) as Priority,
+    store: initial?.store ?? "",
+    link: initial?.link ?? "",
+    notes: initial?.notes ?? "",
+    kind: initial?.kind ?? kind,
+  });
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
+  return (
+    <Form
+      onSubmit={() => {
+        if (!f.title.trim()) return;
+        const data = { ...f, title: f.title.trim(), qty: f.qty || 1 };
+        if (initial) {
+          updateItem("shop", initial.id, data);
+          if (initial.txnId) {
+            if (f.price) {
+              updateItem("txns", initial.txnId, { amount: f.price * (f.qty || 1), date: todayISO(), note: f.title.trim() });
+            } else {
+              removeItem("txns", initial.txnId);
+              updateItem("shop", initial.id, { txnId: undefined });
+            }
+          }
+        } else addItem("shop", { ...data, bought: false });
+        toast("ذخیره شد");
+        onClose();
+      }}
+      extra={
+        initial && (
+          <Btn
+            v="danger"
+            onClick={() => {
+              if (confirmDelete()) {
+                removeItem("shop", initial.id);
+                onClose();
+              }
+            }}
+          >
+            حذف
+          </Btn>
+        )
+      }
+    >
+      <Segmented
+        value={f.kind}
+        onChange={(v) => set("kind", v)}
+        options={[
+          { v: "need", label: "🛒 لیست خرید" },
+          { v: "wish", label: "✨ آرزوها" },
+        ]}
+      />
+      <Field label="چی می‌خوای بخری؟">
+        <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+      </Field>
+      <div className="grid grid-cols-[1fr_90px] gap-3">
+        <Field label="قیمت تقریبی (هر عدد)">
+          <NumInput value={f.price} onChange={(n) => set("price", n)} suffix="تومان" />
+        </Field>
+        <Field label="تعداد">
+          <NumInput value={f.qty} onChange={(n) => set("qty", n ?? 1)} money={false} />
+        </Field>
+      </div>
+      <Field label="اولویت">
+        <Segmented<Priority>
+          value={f.priority}
+          onChange={(v) => set("priority", v)}
+          options={[
+            { v: 1, label: "کم‌اهمیت" },
+            { v: 2, label: "مهم" },
+            { v: 3, label: "ضروری" },
+          ]}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="فروشگاه / محل خرید">
+          <input className={inputCls} value={f.store} onChange={(e) => set("store", e.target.value)} />
+        </Field>
+        <Field label="لینک">
+          <input className={inputCls} dir="ltr" value={f.link} onChange={(e) => set("link", e.target.value)} placeholder="https://" />
+        </Field>
+      </div>
+      <Field label="توضیحات (مدل، رنگ، سایز…)">
+        <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
+      </Field>
+    </Form>
+  );
+}
+
+function BoughtForm({ item, onClose }: { item: ShopItem; onClose: () => void }) {
+  const [price, setPrice] = useState<number | undefined>(item.price);
+  const [toMoney, setToMoney] = useState(true);
+  return (
+    <Form
+      submitLabel="خریداری شد"
+      onSubmit={() => {
+        buyItem(item.id, true, price);
+        if (price && toMoney) {
+          const txnId = addItem("txns", { type: "expense", amount: price * item.qty, category: "خرید", date: todayISO(), note: item.title });
+          updateItem("shop", item.id, { txnId });
+        }
+        toast("به خریدهای انجام‌شده رفت 🛍️");
+        onClose();
+      }}
+    >
+      <p className="text-sm">«{item.title}» خریداری شد. قیمت واقعی هر عدد چقدر شد؟</p>
+      <Field label="قیمت نهایی (هر عدد)">
+        <NumInput value={price} onChange={setPrice} suffix="تومان" />
+      </Field>
+      {!!price && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={toMoney} onChange={(e) => setToMoney(e.target.checked)} />
+          {toman(price * item.qty)} به عنوان هزینه در بخش مالی ثبت شود
+        </label>
+      )}
+    </Form>
+  );
+}
+
+export default function Shop() {
+  const shop = useData("shop");
+  const [tab, setTab] = useState<"need" | "wish" | "bought">("need");
+  const [edit, setEdit] = useState<ShopItem | null | undefined>(undefined);
+  const [buy, setBuy] = useState<ShopItem | null>(null);
+
+  const list = useMemo(
+    () =>
+      shop
+        .filter((s) => (tab === "bought" ? s.bought : !s.bought && s.kind === tab))
+        .sort((a, b) => (tab === "bought" ? (b.boughtAt ?? "").localeCompare(a.boughtAt ?? "") : b.priority - a.priority)),
+    [shop, tab],
+  );
+  const sum = (arr: ShopItem[]) => arr.reduce((s, x) => s + (x.price ?? 0) * x.qty, 0);
+  const needs = shop.filter((s) => !s.bought && s.kind === "need");
+  const wishes = shop.filter((s) => !s.bought && s.kind === "wish");
+  const bought = shop.filter((s) => s.bought);
+
+  return (
+    <div>
+      <PageHeader title="خرید و آرزوها" sub="لیست خرید، چیزهایی که دوست داری بخری و خریدهای انجام‌شده" />
+      <div className="mb-4 grid grid-cols-3 gap-2">
+        <Stat label="لیست خرید" value={money(sum(needs))} sub={`${fa(needs.length)} مورد`} emoji="🛒" />
+        <Stat label="آرزوها" value={money(sum(wishes))} sub={`${fa(wishes.length)} مورد`} emoji="✨" tone="amber" />
+        <Stat label="خرید شده" value={money(sum(bought))} sub={`${fa(bought.length)} مورد`} emoji="🛍️" tone="green" />
+      </div>
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        options={[
+          { v: "need", label: "🛒 لیست خرید", count: needs.length },
+          { v: "wish", label: "✨ آرزوها", count: wishes.length },
+          { v: "bought", label: "✅ خریداری‌شده" },
+        ]}
+      />
+      <div className="space-y-2">
+        {list.map((s) => (
+          <Card key={s.id} className="!p-3">
+            <div className="flex items-center gap-3">
+              <button
+                aria-label={s.bought ? "بازگردانی" : "خریداری شد"}
+                onClick={() => {
+                  if (!s.bought) return setBuy(s);
+                  if (s.txnId) removeItem("txns", s.txnId);
+                  buyItem(s.id, false);
+                }}
+                className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${s.bought ? "border-emerald-500 bg-emerald-500 text-white" : "border-line"}`}
+              >
+                {s.bought && <Icon name="check" className="h-3.5 w-3.5" />}
+              </button>
+              <div className="min-w-0 flex-1 cursor-pointer" onClick={() => setEdit(s)}>
+                <div className={`flex items-center gap-2 text-sm font-medium ${s.bought ? "text-muted line-through" : ""}`}>
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${PRIORITY[s.priority].dot}`} />
+                  <span className="truncate">{s.title}</span>
+                  {s.qty > 1 && <Badge>×{fa(s.qty)}</Badge>}
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted">
+                  {s.store && `${s.store} · `}
+                  {s.bought ? `خرید: ${formatJalali(s.boughtAt)}` : s.notes}
+                </div>
+              </div>
+              <div className="text-left">
+                {s.price ? <div className="text-sm font-bold">{money(s.price * s.qty)}</div> : <div className="text-xs text-muted">—</div>}
+                <div className="text-[10px] text-muted">تومان</div>
+              </div>
+              {s.link && (
+                <a href={s.link} target="_blank" rel="noreferrer" className="text-xs text-brand" aria-label="لینک">
+                  🔗
+                </a>
+              )}
+            </div>
+          </Card>
+        ))}
+        {list.length === 0 && <Empty emoji={tab === "wish" ? "✨" : tab === "bought" ? "🛍️" : "🛒"} title={tab === "bought" ? "هنوز خریدی ثبت نشده" : "لیست خالیه"} hint={tab === "bought" ? "هر موردی که تیک خریدش را بزنی اینجا می‌آید." : "با دکمهٔ + مورد جدید اضافه کن."} />}
+      </div>
+      <Fab onClick={() => setEdit(null)} />
+      <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش" : "مورد جدید"}>
+        {edit !== undefined && <ShopForm key={edit?.id ?? "new"} initial={edit ?? undefined} kind={tab === "wish" ? "wish" : "need"} onClose={() => setEdit(undefined)} />}
+      </Modal>
+      <Modal open={!!buy} onClose={() => setBuy(null)} title="ثبت خرید">
+        {buy && <BoughtForm item={buy} onClose={() => setBuy(null)} />}
+      </Modal>
+    </div>
+  );
+}
