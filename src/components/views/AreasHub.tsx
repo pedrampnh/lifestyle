@@ -17,7 +17,7 @@ export default function AreasHub() {
     const is = (c: Parameters<typeof areaOfItem>[0], item: { id: string; category?: string; vehicleId?: string | null }) => areaOfItem(c, item, ov) === id;
     const openTasks = data.tasks.filter((t) => !t.done && is("tasks", t)).length;
     const soon = data.dates.filter((d) => is("dates", d) && dateDaysLeft(d, today).days >= 0 && dateDaysLeft(d, today).days <= 30).length;
-    const total = data.tasks.filter((t) => is("tasks", t)).length + data.dates.filter((d) => is("dates", d)).length + data.periodic.filter((p) => is("periodic", p)).length + data.habits.filter((h) => is("habits", h)).length + data.shop.filter((s) => is("shop", s)).length + data.notes.filter((n) => is("notes", n)).length + data.txns.filter((t) => is("txns", t)).length + data.vehicles.filter((v) => is("vehicles", v)).length + data.homeItems.filter((h) => is("homeItems", h)).length + data.bankCards.filter((c) => is("bankCards", c)).length;
+    const total = data.tasks.filter((t) => is("tasks", t)).length + data.dates.filter((d) => is("dates", d) && !d.documentId).length + data.periodic.filter((p) => is("periodic", p)).length + data.habits.filter((h) => is("habits", h)).length + data.shop.filter((s) => is("shop", s)).length + data.notes.filter((n) => is("notes", n)).length + data.txns.filter((t) => is("txns", t)).length + data.vehicles.filter((v) => is("vehicles", v)).length + data.homeItems.filter((h) => is("homeItems", h)).length + data.bankCards.filter((c) => is("bankCards", c)).length + data.personalDocuments.filter((d) => is("personalDocuments", d)).length;
     return { openTasks, soon, total };
   };
 

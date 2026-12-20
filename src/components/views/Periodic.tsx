@@ -25,7 +25,7 @@ function DoneForm({ p, vehicle, onClose }: { p: Periodic; vehicle?: Vehicle; onC
         const d = date ?? todayISO();
         updateItem("periodic", p.id, { lastDate: d, lastKm: vehicle ? km : p.lastKm });
         if (vehicle) {
-          const logId = addItem("logs", { vehicleId: vehicle.id, kind: "service", title: p.title, date: d, km, cost, place: place || undefined, notes: note || undefined });
+          const logId = addItem("logs", { vehicleId: vehicle.id, kind: "service", title: p.title, emoji: p.emoji, date: d, km, cost, place: place || undefined, notes: note || undefined });
           if (cost && toMoney) {
             const txnId = addItem("txns", { type: "expense", amount: cost, category: "خودرو", date: d, note: p.title });
             updateItem("logs", logId, { txnId });
@@ -67,7 +67,7 @@ function DoneForm({ p, vehicle, onClose }: { p: Periodic; vehicle?: Vehicle; onC
   );
 }
 
-function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Periodic; vehicleId: string | null; onClose: () => void }) {
+export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Periodic; vehicleId: string | null; onClose: () => void }) {
   const [f, setF] = useState({
     title: initial?.title ?? "",
     emoji: initial?.emoji ?? (vehicleId ? "🔧" : "🔁"),
@@ -139,7 +139,7 @@ function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Periodic; veh
   );
 }
 
-function TemplatePicker({ vehicleId, existing, onClose }: { vehicleId: string | null; existing: string[]; onClose: () => void }) {
+function TemplatePicker({ vehicleId, existing, onClose, onManual }: { vehicleId: string | null; existing: string[]; onClose: () => void; onManual?: () => void }) {
   const tpl = vehicleId ? VEHICLE_TPL : GENERAL_TPL;
   const [sel, setSel] = useState<string[]>([]);
   const vehicles = useData("vehicles");
@@ -185,6 +185,15 @@ function TemplatePicker({ vehicleId, existing, onClose }: { vehicleId: string | 
       >
         افزودن {sel.length ? `(${fa(sel.length)})` : ""}
       </Btn>
+      {onManual && (
+        <button
+          type="button"
+          onClick={onManual}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line px-3 py-2.5 text-xs font-semibold text-brand transition hover:border-brand"
+        >
+          <Icon name="plus" className="h-4 w-4" /> ثبت دستی مورد
+        </button>
+      )}
     </div>
   );
 }
@@ -212,13 +221,10 @@ export function PeriodicList({ vehicleId, onOpenTemplates }: { vehicleId: string
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Btn onClick={openTemplates}>
-          <Icon name="spark" className="h-4 w-4" /> الگوهای آماده
-        </Btn>
-        <Btn v="soft" onClick={() => setEdit(null)}>
-          <Icon name="plus" className="h-4 w-4" /> مورد جدید
+          <Icon name="plus" className="h-4 w-4" /> افزودن
         </Btn>
         <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">
-          {vehicleId ? "سرویس را از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «مورد جدید» را بزن." : "از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «مورد جدید» را بزن."}
+          یکی از سرویس‌ها را انتخاب کن یا از «افزودن» مورد دلخواهت را دستی ثبت کن.
         </span>
       </div>
       <div className="space-y-2.5">
@@ -276,20 +282,20 @@ export function PeriodicList({ vehicleId, onOpenTemplates }: { vehicleId: string
           <Empty
             emoji={vehicleId ? "🛠️" : "🔁"}
             title="هنوز موردی ثبت نشده"
-            hint="از بخش الگوهای آماده استفاده کن تا در چند ثانیه شروع کنی."
-            action={<Btn onClick={openTemplates}>✨ باز کردن الگوهای آماده</Btn>}
+            hint="یکی از سرویس‌ها را انتخاب کن یا مورد دلخواهت را ثبت کن."
+            action={<Btn onClick={openTemplates}><Icon name="plus" className="h-4 w-4" /> افزودن</Btn>}
           />
         )}
       </div>
-      <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش" : "مورد جدید"}>
+      <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش" : "ثبت دستی مورد"}>
         {edit !== undefined && <PeriodicForm key={edit?.id ?? "new"} initial={edit ?? undefined} vehicleId={vehicleId} onClose={() => setEdit(undefined)} />}
       </Modal>
       <Modal open={!!done} onClose={() => setDone(null)} title={done ? `انجام: ${done.title}` : ""}>
         {done && <DoneForm p={done} vehicle={vehicle} onClose={() => setDone(null)} />}
       </Modal>
       {!onOpenTemplates && (
-        <Modal open={tplOpen} onClose={() => setTplOpen(false)} title="الگوهای آماده">
-          {tplOpen && <TemplatePicker vehicleId={vehicleId} existing={items.map((i) => i.p.title)} onClose={() => setTplOpen(false)} />}
+        <Modal open={tplOpen} onClose={() => setTplOpen(false)} title="افزودن سرویس">
+          {tplOpen && <TemplatePicker vehicleId={vehicleId} existing={items.map((i) => i.p.title)} onClose={() => setTplOpen(false)} onManual={() => { setTplOpen(false); setEdit(null); }} />}
         </Modal>
       )}
     </div>

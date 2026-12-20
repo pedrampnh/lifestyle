@@ -7,7 +7,7 @@ export type ShortcutItem = { path: NavPath; emoji: string; label: string };
 
 export const AREA_PATHS = AREAS.map((a) => a.path);
 export const DEFAULT_AREA_ORDER: AreaId[] = AREAS.map((a) => a.id);
-export const TOOL_PATHS: NavPath[] = ["/tasks", "/kanban", "/calendar", "/shop", "/money", "/habits", "/dates", "/notes", "/templates"];
+export const TOOL_PATHS: NavPath[] = ["/tasks", "/kanban", "/calendar", "/shop", "/money", "/habits", "/dates", "/notes"];
 export const ALL_PATHS: NavPath[] = ["/", ...AREA_PATHS, ...TOOL_PATHS, "/search", "/settings"];
 
 const AREA_META = Object.fromEntries(
@@ -25,7 +25,7 @@ export const ROUTE_META: Record<NavPath, { label: string; icon: string; defaultE
   "/habits": { label: "عادت‌ها", icon: "flame", defaultEmoji: "🔥" },
   "/dates": { label: "مناسبت‌ها", icon: "calendar", defaultEmoji: "🎂" },
   "/notes": { label: "یادداشت‌ها", icon: "note", defaultEmoji: "📝" },
-  "/templates": { label: "فهرست الگوها", icon: "template", defaultEmoji: "✨" },
+  "/templates": { label: "ویژهٔ توسعه‌دهنده", icon: "template", defaultEmoji: "✨" },
   "/search": { label: "جستجو", icon: "search", defaultEmoji: "🔍" },
   "/settings": { label: "تنظیمات", icon: "settings", defaultEmoji: "⚙️" },
 };
@@ -40,7 +40,6 @@ export const DEFAULT_HOME_SHORTCUTS: ShortcutItem[] = [
   { path: "/calendar", emoji: "🗓️", label: "تقویم" },
   { path: "/dates", emoji: "🎂", label: "مناسبت‌ها" },
   { path: "/notes", emoji: "📝", label: "یادداشت‌ها" },
-  { path: "/templates", emoji: "✨", label: "فهرست الگوها" },
 ];
 
 /* فقط برای سازگاری با فایل‌های قدیمی که ممکن است در ریپو باقی مانده باشند.

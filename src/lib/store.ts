@@ -2,6 +2,8 @@
 import { useSyncExternalStore } from "react";
 import { addDays, addJalaliMonths, jalaliMonthLength, jalaliToISO, todayISO } from "./jalali";
 import { DEFAULT_AREA_ORDER, DEFAULT_BOTTOM_NAV, DEFAULT_HOME_SHORTCUTS, sanitizeAreaOrder, sanitizeBottomNav, sanitizeHomeCards, sanitizeHomeShortcuts, type HomeCardId } from "./config";
+import { isLicenseTitle, LEGACY_LICENSE_VALIDITY_YEARS } from "./date-rules";
+import { getPersonalDocumentType, type PersonalDocument, type PersonalDocumentKind } from "./personal-documents";
 export type { HomeCardId } from "./config";
 
 export type Priority = 1 | 2 | 3;
@@ -68,9 +70,14 @@ export type Periodic = {
 };
 export type LogEntry = {
   id: string;
-  vehicleId: string;
+  /** خالی بودن یعنی مورد هنوز به خودروی خاصی متصل نشده است. */
+  vehicleId?: string | null;
   kind: "service" | "repair" | "other";
   title: string;
+  /** نماد اختصاصی مورد؛ مثل سرویس‌های دوره‌ای */
+  emoji?: string;
+  /** عنوان اصلی الگو؛ برای تشخیص و گروه‌بندی حتی بعد از ویرایش عنوان */
+  templateTitle?: string;
   date: string;
   km?: number;
   cost?: number;
@@ -89,9 +96,15 @@ export type ImportantDate = {
   vehicleId?: string | null;
   /** شناسهٔ کارت بانکی مرتبط (برای یادآوری خودکار تاریخ انقضا) */
   cardId?: string | null;
+  /** شناسهٔ سند شخصی مرتبط؛ این تاریخ فقط یادآور انقضای همان سند است */
+  documentId?: string;
   repeatYearly: boolean;
   amount?: number;
   notes?: string;
+  /** عکس سند (JPEG فشرده به صورت data URL) */
+  photo?: string;
+  /** اعتبار گواهینامه؛ موارد جدید ۵ و موارد قدیمی ۱۰ سال */
+  validityYears?: number;
   areaTab?: string;
   createdAt: string;
 };
@@ -218,6 +231,7 @@ export type Data = {
   notes: Note[];
   homeItems: HomeItem[];
   bankCards: BankCard[];
+  personalDocuments: PersonalDocument[];
   settings: Settings;
 };
 export type CollKey = Exclude<keyof Data, "settings">;
@@ -256,6 +270,7 @@ const emptyData = (): Data => ({
   notes: [],
   homeItems: [],
   bankCards: [],
+  personalDocuments: [],
   settings: { ...defaultSettings },
 });
 export const DATA_KEYS = Object.keys(emptyData()) as (keyof Data)[];
@@ -368,6 +383,7 @@ export function initStore() {
     // داده‌های ذخیره‌شده را نرمال می‌کنیم تا یک رکورد خراب کل برنامه را از کار نیندازد
     state = { ...normalizeData(stored), ready: true };
     if (removedLegacyPhotos) schedulePersist(["vehicles"]);
+    if (migratedLegacyDocuments) schedulePersist(["personalDocuments", "dates"]);
     emit();
     try {
       await navigator.storage?.persist?.();
@@ -404,6 +420,10 @@ export function removeItem(k: CollKey, id: string) {
   if (k === "bankCards") {
     patch.dates = state.dates.filter((x) => x.cardId !== id);
     patch.tasks = state.tasks.filter((x) => x.cardId !== id);
+  }
+  if (k === "personalDocuments") {
+    // یادآور انقضای سند هم با خود سند حذف می‌شود.
+    patch.dates = state.dates.filter((x) => x.documentId !== id);
   }
   setState(patch);
 }
@@ -521,6 +541,56 @@ function sanitizeStringList(v: unknown, fallback: string[]) {
 /** داده‌های خوانده‌شده از IndexedDB/localStorage را به شکل امن نرمال می‌کند. */
 /** کارت‌های کارتونیِ قدیمی عکس واقعی نیستند؛ موقع بارگذاری برداشته می‌شوند تا عکس واقعی جایگزین شود. */
 let removedLegacyPhotos = false;
+let migratedLegacyDocuments = false;
+
+/** رکوردهای تب اسناد در نسخهٔ قدیمی را به مدل اختصاصی سند تبدیل می‌کند. */
+function migrateLegacyPersonalDocuments(out: Record<string, unknown>) {
+  const dates = out.dates as ImportantDate[];
+  const legacy = dates.filter((date) => date.areaTab === "personal-documents" && !date.documentId);
+  if (!legacy.length) return;
+  const documents = out.personalDocuments as PersonalDocument[];
+  const ids = new Set(documents.map((document) => document.id));
+  const additions: PersonalDocument[] = [];
+  const links = new Map<string, { documentId: string; title: string }>();
+
+  for (const date of legacy) {
+    const cleaned = (date.title ?? "").replace(/^تمدید\s+/, "").trim();
+    const kind: PersonalDocumentKind = cleaned.includes("گذرنامه")
+      ? "passport"
+      : cleaned.includes("کارت ملی")
+        ? "national-card"
+        : cleaned.includes("شناسنامه")
+          ? "birth-certificate"
+          : cleaned.includes("سند ازدواج")
+            ? "marriage-certificate"
+            : "other";
+    const type = getPersonalDocumentType(kind);
+    const title = kind === "other" ? cleaned || "سند شخصی" : type.label;
+    const documentId = `document-${date.id}`;
+    if (ids.has(documentId)) continue;
+    ids.add(documentId);
+    additions.push({
+      id: documentId,
+      kind,
+      title,
+      fields: {},
+      photo: date.photo,
+      notes: date.notes,
+      expiryDate: date.date,
+      areaTab: "personal-documents",
+      createdAt: date.createdAt,
+    });
+    links.set(date.id, { documentId, title });
+  }
+  if (!additions.length) return;
+  out.personalDocuments = [...documents, ...additions];
+  out.dates = dates.map((date) => {
+    const link = links.get(date.id);
+    return link ? { ...date, documentId: link.documentId, title: `${link.title} · انقضا`, repeatYearly: false } : date;
+  });
+  migratedLegacyDocuments = true;
+}
+
 function stripLegacyPhotos(list: unknown[]): unknown[] {
   return list.map((x) => {
     if (!isObj(x) || x.photoProvider !== "template") return x;
@@ -537,6 +607,13 @@ function normalizeData(raw: Record<string, unknown>): Data {
     out[k] = Array.isArray(v) ? v.filter((x) => isObj(x) && typeof x.id === "string" && x.id !== "") : [];
   }
   out.vehicles = stripLegacyPhotos(out.vehicles as unknown[]);
+  // گواهینامه هرگز سالانه تکرار نمی‌شود؛ رکوردهای قدیمی بدون فیلد اعتبار، ۱۰ ساله در نظر گرفته می‌شوند.
+  out.dates = (out.dates as ImportantDate[]).map((d) =>
+    isLicenseTitle(d.title)
+      ? { ...d, repeatYearly: false, validityYears: d.validityYears ?? LEGACY_LICENSE_VALIDITY_YEARS }
+      : d,
+  );
+  migrateLegacyPersonalDocuments(out);
   const s = raw.settings;
   const merged = { ...defaultSettings, ...(isObj(s) ? s : {}) } as Settings;
   merged.bottomNav = sanitizeBottomNav(merged.bottomNav);
@@ -641,7 +718,7 @@ export function periodicInfo(p: Periodic, vehicle?: Vehicle | null, today = toda
 
 export function dateDaysLeft(d: ImportantDate, today = todayISO()) {
   let date = d.date;
-  if (d.repeatYearly) {
+  if (d.repeatYearly && !isLicenseTitle(d.title)) {
     // سقف تکرار تا از حلقهٔ بی‌پایان روی تاریخ نامعتبر جلوگیری شود
     let guard = 0;
     while (date < today && guard++ < 200) date = addJalaliMonths(date, 12);

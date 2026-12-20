@@ -703,14 +703,15 @@ export function BankCardsSection({
     <section className="space-y-4">
       {!hideActionBar && (
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenTemplates && (
+          {onOpenTemplates ? (
             <Btn onClick={onOpenTemplates}>
-              <Icon name="spark" className="h-4 w-4" /> الگوهای آماده
+              <Icon name="plus" className="h-4 w-4" /> افزودن
+            </Btn>
+          ) : (
+            <Btn onClick={() => setEdit("new")}>
+              <Icon name="plus" className="h-4 w-4" /> ثبت کارت جدید
             </Btn>
           )}
-          <Btn v={onOpenTemplates ? "soft" : "primary"} onClick={() => setEdit("new")}>
-            <Icon name="plus" className="h-4 w-4" /> ثبت کارت جدید
-          </Btn>
           <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">
             با ثبت هر کارت، تصویر آن ساخته می‌شود و یادآوری انقضا و تمدید خودکار فعال خواهد شد.
           </span>
@@ -729,7 +730,7 @@ export function BankCardsSection({
         <Empty
           emoji="💳"
           title="هنوز کارت بانکی ثبت نشده"
-          hint="اطلاعات کارتت را با قالب آماده ثبت کن تا مثل موبایل‌بانک نمایش داده شود و پیش از انقضا یادآوری بگیری."
+          hint="اطلاعات کارتت را ثبت کن تا مثل موبایل‌بانک نمایش داده شود و پیش از انقضا یادآوری بگیری."
           action={
             <Btn onClick={() => setEdit("new")}>
               <Icon name="plus" className="h-4 w-4" /> ثبت اولین کارت بانکی

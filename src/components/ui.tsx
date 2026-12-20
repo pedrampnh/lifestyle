@@ -198,11 +198,124 @@ export function Stat({ label, value, sub, tone = "brand", emoji, className = "" 
   );
 }
 
+/* ---------- بازگشت گوشی برای پنجره‌ها و کشوها ----------
+ * هر پنجره یک مدخل موقت در تاریخچه می‌سازد. با بازگشت گوشی فقط همان مدخل برداشته می‌شود و
+ * کاربر به صفحهٔ قبلی برنامه برمی‌گردد؛ نه اینکه مستقیم به خانه پرتاب شود. */
+function useOverlayBack(open: boolean, onClose: () => void) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    const token = `overlay-${Math.random().toString(36).slice(2)}`;
+    const readToken = () => (window.history.state as { zyOverlay?: string } | null)?.zyOverlay;
+    window.history.pushState({ ...(window.history.state ?? {}), zyOverlay: token }, "", window.location.href);
+    let popped = false;
+    const onPop = () => {
+      // اگر مدخل دیگری (مثلاً پنجرهٔ والد) فعال شده باشد، این پنجره فقط بسته می‌شود.
+      if (readToken() === token) return;
+      popped = true;
+      onCloseRef.current();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      if (popped) return;
+      // بستن با دکمه/Escape: مدخل موقت را فقط وقتی هنوز فعال است جمع می‌کنیم.
+      setTimeout(() => {
+        if (readToken() === token) window.history.back();
+      }, 0);
+    };
+  }, [open]);
+}
+
+/* ---------- آپلود عکس سند ---------- */
+/** عکس را تا حداکثر ۹۰۰ پیکسل و با فرمت JPEG فشرده در حافظهٔ مرورگر نگه می‌دارد. */
+export function compressImage(file: File, max = 900): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        URL.revokeObjectURL(url);
+        reject(new Error("canvas"));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("image"));
+    };
+    img.src = url;
+  });
+}
+
+export function PhotoField({ value, onChange, label = "عکس سند (اختیاری)" }: { value?: string; onChange: (v: string | undefined) => void; label?: string }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const pick = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      onChange(await compressImage(file));
+    } catch {
+      toast("عکس خوانده نشد؛ فایل دیگری را امتحان کن");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2">
+      <span className="block text-xs font-semibold text-muted">{label}</span>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-line bg-surface2 text-2xl transition hover:border-brand"
+          aria-label="انتخاب عکس"
+        >
+          {value ? <img src={value} alt="" className="h-full w-full object-cover" /> : <span>📷</span>}
+        </button>
+        <div className="flex flex-wrap gap-2">
+          <Btn v="soft" s="sm" disabled={busy} onClick={() => inputRef.current?.click()}>
+            {busy ? "در حال آماده‌سازی…" : value ? "تعویض عکس" : "آپلود عکس"}
+          </Btn>
+          {value && (
+            <Btn v="danger" s="sm" onClick={() => onChange(undefined)}>
+              حذف عکس
+            </Btn>
+          )}
+        </div>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          void pick(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+    </div>
+  );
+}
+
 /* ---------- مودال / شیت ---------- */
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const titleId = useId();
+  useOverlayBack(open, onClose);
   // onClose در هر رندر والد عوض می‌شود؛ با ref از اجرای دوبارهٔ افکت و پرش فوکوس جلوگیری می‌کنیم
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -297,6 +410,7 @@ export function Drawer({
   const startX = useRef<number | null>(null);
   const startY = useRef<number | null>(null);
   const [drag, setDrag] = useState(0);
+  useOverlayBack(open, onClose);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;

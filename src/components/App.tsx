@@ -189,7 +189,7 @@ export default function App() {
         {!online && <div className="mt-3 rounded-xl bg-amber-500/15 px-3 py-2 text-center text-xs text-amber-700 dark:text-amber-400">🟠 حالت آفلاین</div>}
       </aside>
 
-      {/* نوار بالای موبایل: منو و بازگشت در سمت راست (هم‌جهت با کشوی راست‌محور)، جستجو در سمت چپ */}
+      {/* نوار بالای موبایل: منو همیشه هست؛ بازگشت در صفحات داخلی جای ذره‌بین را می‌گیرد */}
       <header className="safe-t sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur md:hidden">
         <div className="flex h-12 items-center justify-between gap-2 px-2">
           <div className="flex min-w-0 items-center gap-0.5">
@@ -203,20 +203,19 @@ export default function App() {
                 <span className="truncate">زندگی‌یار</span>
               </div>
             ) : (
-              <>
-                <button onClick={goBack} aria-label="بازگشت به صفحهٔ قبل" className={HEADER_BTN}>
-                  <Icon name="back" className="h-[22px] w-[22px]" />
-                </button>
-                <h1 className="truncate pr-1 font-extrabold">{route.label}</h1>
-              </>
+              <h1 className="truncate pr-1 font-extrabold">{route.label}</h1>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {route.path !== "/search" && (
+            {isHome ? (
               <a href="#/search" aria-label="جستجو" className="grid h-10 w-10 place-items-center rounded-xl text-muted transition hover:bg-surface2 hover:text-ink">
                 <Icon name="search" className="h-5 w-5" />
               </a>
-            )}
+            ) : route.path !== "/search" ? (
+              <button onClick={goBack} aria-label="بازگشت به صفحهٔ قبل" className={HEADER_BTN}>
+                <Icon name="back" className="h-[22px] w-[22px]" />
+              </button>
+            ) : null}
             {!online && <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-400">آفلاین</span>}
             {canInstall && (
               <button onClick={install} className="rounded-full bg-brand px-3 py-1 text-[11px] font-medium text-brand-ink">

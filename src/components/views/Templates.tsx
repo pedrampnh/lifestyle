@@ -8,7 +8,7 @@ import { Btn, Icon, PageHeader } from "../ui";
 export default function Templates() {
   return (
     <div className="space-y-4">
-      <PageHeader title="فهرست الگوها" sub="هر الگو متعلق به یک بخش زندگی است؛ بخش دلخواه را باز کن و الگوهایش را ببین." />
+      <PageHeader title="فهرست الگوها (ویژهٔ توسعه‌دهنده)" sub="این صفحه فقط برای توسعه‌دهنده است و در منوی برنامه دیده نمی‌شود." />
       <div className="grid gap-3 sm:grid-cols-2">
         {AREAS.map((a) => (
           <section key={a.id} className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
@@ -17,7 +17,7 @@ export default function Templates() {
               <div className="min-w-0 flex-1">
                 <h2 className="font-extrabold">{a.label}</h2>
                 <p className="mt-0.5 text-xs leading-6 text-muted">{a.tagline}</p>
-                <p className="mt-1 text-[11px] text-brand">{fa(a.templates.length)} الگوی آماده</p>
+                <p className="mt-1 text-[11px] text-brand">{fa(a.templates.length)} الگوی آماده (فقط توسعه‌دهنده)</p>
               </div>
             </div>
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3">

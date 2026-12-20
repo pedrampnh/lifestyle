@@ -45,10 +45,10 @@ export function computeAlerts(d: Data, today = todayISO()): AlertItem[] {
     out.push({
       id: "d" + x.id,
       tone: days <= 14 ? "red" : "amber",
-      emoji: x.cardId ? "💳" : "📅",
+      emoji: x.documentId ? "🗂️" : x.cardId ? "💳" : "📅",
       title: x.title,
       detail: days < 0 ? `منقضی شده (${relativeDays(x.date, today)})` : days === 0 ? "امروز سررسید است" : `${fa(days)} روز تا سررسید`,
-      route: x.cardId ? "/area/finance" : x.vehicleId ? "/area/garage" : "/dates",
+      route: x.documentId ? "/area/personal" : x.cardId ? "/area/finance" : x.vehicleId ? "/area/garage" : "/dates",
       rank: days < 0 ? 0 : days <= 7 ? 2 : 5,
     });
   });

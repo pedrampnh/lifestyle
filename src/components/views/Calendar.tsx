@@ -11,6 +11,7 @@ import {
   todayISO,
   weekdayIndex,
 } from "@/lib/jalali";
+import { isLicenseTitle } from "@/lib/date-rules";
 import { Badge, Btn, Card, Icon, IconBtn, PageHeader, money } from "../ui";
 
 const HEAD = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"];
@@ -46,7 +47,7 @@ export default function Calendar() {
     });
     dates.forEach((x) => {
       let iso = x.date;
-      if (x.repeatYearly) {
+      if (x.repeatYearly && !isLicenseTitle(x.title)) {
         const j = isoToJalali(x.date);
         iso = jalaliToISO(cursor.y, j.jm, j.jd);
       }
@@ -92,7 +93,7 @@ export default function Calendar() {
   // محتوای روز انتخاب‌شده
   const dayTasks = tasks.filter((t) => t.due === sel);
   const dayDates = dates.filter((x) => {
-    if (x.repeatYearly) {
+    if (x.repeatYearly && !isLicenseTitle(x.title)) {
       const j = isoToJalali(x.date);
       return jalaliToISO(cursor.y, j.jm, j.jd) === sel;
     }

@@ -2,9 +2,10 @@
 import { useMemo, useState } from "react";
 import { addItem, dateDaysLeft, removeItem, updateItem, useData, type DateCategory, type ImportantDate } from "@/lib/store";
 import { getGarageDateTemplates, getOccasionTemplates, type DateTemplateEntry } from "@/lib/areas";
+import { isLicenseTitle, licenseValidityYears, LEGACY_LICENSE_VALIDITY_YEARS, NEW_LICENSE_VALIDITY_YEARS } from "@/lib/date-rules";
 import { addJalaliMonths, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
-import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, confirmDelete, inputCls, toast, toman } from "../ui";
+import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, PhotoField, confirmDelete, inputCls, toast, toman } from "../ui";
 
 export const DATE_CATS: Record<DateCategory, { label: string; emoji: string }> = {
   birthday: { label: "تولد / سالگرد", emoji: "🎂" },
@@ -27,7 +28,7 @@ const OCCASION_TPL: Tpl[] = getOccasionTemplates();
 
 const allowedCats = (vehicleId?: string | null) => (vehicleId ? CAR_CATS : OCCASION_CATS);
 
-function DateForm({
+export function DateForm({
   initial,
   vehicleId,
   tpl,
@@ -42,21 +43,32 @@ function DateForm({
   const allowed = allowedCats(vehicleId);
   const fallback = allowed[0];
   const initialCat = initial?.category ?? tpl?.category ?? fallback;
+  const initialTitle = initial?.title ?? tpl?.title ?? "";
   const [f, setF] = useState({
     title: initial?.title ?? tpl?.title ?? "",
     date: (initial?.date ?? (todayISO() as string)) as string | undefined,
     category: (allowed.includes(initialCat) ? initialCat : fallback) as DateCategory,
-    repeatYearly: initial?.repeatYearly ?? tpl?.yearly ?? false,
+    repeatYearly: isLicenseTitle(initialTitle) ? false : initial?.repeatYearly ?? tpl?.yearly ?? false,
+    validityYears: initial?.validityYears ?? tpl?.validityYears ?? (initial && isLicenseTitle(initial.title) ? LEGACY_LICENSE_VALIDITY_YEARS : NEW_LICENSE_VALIDITY_YEARS),
     amount: initial?.amount,
     notes: initial?.notes ?? "",
     vehicleId: initial?.vehicleId ?? vehicleId ?? "",
+    photo: initial?.photo,
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
+  const license = isLicenseTitle(f.title);
   return (
     <Form
       onSubmit={() => {
         if (!f.title.trim() || !f.date) return;
-        const data = { ...f, date: f.date, title: f.title.trim(), vehicleId: f.vehicleId || null };
+        const data = {
+          ...f,
+          date: f.date,
+          title: f.title.trim(),
+          vehicleId: f.vehicleId || null,
+          repeatYearly: license ? false : f.repeatYearly,
+          validityYears: license ? licenseValidityYears(f.validityYears) : undefined,
+        };
         if (initial) updateItem("dates", initial.id, data);
         else addItem("dates", data);
         toast("ذخیره شد");
@@ -98,10 +110,19 @@ function DateForm({
       <Field label="تاریخ">
         <DateInput value={f.date} onChange={(d) => set("date", d)} />
       </Field>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={f.repeatYearly} onChange={(e) => set("repeatYearly", e.target.checked)} />
-        هر سال تکرار شود
-      </label>
+      {license ? (
+        <Field label="اعتبار گواهینامه" hint="موارد جدید ۵ سال و موارد قدیمی ۱۰ سال">
+          <select className={inputCls} value={f.validityYears ?? NEW_LICENSE_VALIDITY_YEARS} onChange={(e) => set("validityYears", Number(e.target.value))}>
+            <option value={5}>۵ ساله (جدید)</option>
+            <option value={10}>۱۰ ساله (قدیمی)</option>
+          </select>
+        </Field>
+      ) : (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={f.repeatYearly} onChange={(e) => set("repeatYearly", e.target.checked)} />
+          هر سال تکرار شود
+        </label>
+      )}
       <div className={`grid gap-3 ${!vehicleId ? "grid-cols-2" : "grid-cols-2"}`}>
         <Field label="مبلغ (اختیاری)">
           <NumInput value={f.amount} onChange={(n) => set("amount", n)} suffix="تومان" />
@@ -122,6 +143,7 @@ function DateForm({
       <Field label="یادداشت">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="شماره سند، توضیح…" />
       </Field>
+      <PhotoField value={f.photo} onChange={(photo) => set("photo", photo)} />
     </Form>
   );
 }
@@ -130,56 +152,46 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
   const all = useData("dates");
   const vehicles = useData("vehicles");
   const [edit, setEdit] = useState<{ item?: ImportantDate; tpl?: Tpl } | undefined>();
+  const [tplOpen, setTplOpen] = useState(false);
+  const [pickQuery, setPickQuery] = useState("");
   const today = todayISO();
   const items = useMemo(() => {
     const src = all.filter((d) => (vehicleId ? d.vehicleId === vehicleId : !d.vehicleId && OCCASION_CATS.includes(d.category)));
     return src.map((d) => ({ d, ...dateDaysLeft(d, today) })).sort((a, b) => a.days - b.days);
   }, [all, vehicleId, today]);
   const tpls = vehicleId ? CAR_TPL : OCCASION_TPL;
+  const availableTpls = tpls.filter((t) => !all.some((d) => d.title === t.title && (!vehicleId || d.vehicleId === vehicleId)));
+  const shownTpls = availableTpls.filter((t) => t.title.toLowerCase().includes(pickQuery.trim().toLowerCase()));
+  const openPicker = () => {
+    if (onOpenTemplates) onOpenTemplates();
+    else setTplOpen(true);
+  };
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        {onOpenTemplates ? (
-          <>
-            <Btn onClick={onOpenTemplates}>
-              <Icon name="spark" className="h-4 w-4" /> الگوهای آماده
-            </Btn>
-            <Btn v="soft" onClick={() => setEdit({})}>
-              <Icon name="plus" className="h-4 w-4" /> افزودن
-            </Btn>
-            <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">
-              بیمه و مدارک را از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «افزودن» را بزن.
-            </span>
-          </>
-        ) : (
-          <>
-            <Btn onClick={() => setEdit({})}>
-              <Icon name="plus" className="h-4 w-4" /> افزودن
-            </Btn>
-            {tpls
-              .filter((t) => !all.some((d) => d.title === t.title && (!vehicleId || d.vehicleId === vehicleId)))
-              .slice(0, 5)
-              .map((t) => (
-                <Btn key={t.title} v="soft" s="sm" onClick={() => setEdit({ tpl: t })}>
-                  + {t.title}
-                </Btn>
-              ))}
-          </>
-        )}
+        <Btn onClick={openPicker}>
+          <Icon name="plus" className="h-4 w-4" /> افزودن
+        </Btn>
+        <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">
+          یکی از موارد را انتخاب کن یا از «افزودن» مورد دلخواهت را دستی ثبت کن.
+        </span>
       </div>
       <div className="space-y-2">
         {items.map(({ d, days, date }) => {
           const tone = days < 0 ? "red" : days <= 7 ? "red" : days <= 30 ? "amber" : "green";
           const veh = vehicles.find((v) => v.id === d.vehicleId);
           const cat = DATE_CATS[d.category] ?? DATE_CATS.other;
+          const license = isLicenseTitle(d.title);
+          const yearly = d.repeatYearly && !license;
+          const renewalYears = license ? licenseValidityYears(d.validityYears, LEGACY_LICENSE_VALIDITY_YEARS) : 1;
           return (
             <Card key={d.id} className="!p-3">
               <div className="flex items-center gap-3">
-                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface2 text-2xl">{cat.emoji}</div>
+                {d.photo ? <img src={d.photo} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" /> : <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface2 text-2xl">{cat.emoji}</div>}
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-bold">{d.title}</div>
                   <div className="text-xs text-muted">
-                    {formatJalali(date)} {d.repeatYearly && "· 🔁 سالانه"}
+                    {formatJalali(date)} {yearly && "· 🔁 سالانه"}{license ? ` · اعتبار ${fa(renewalYears)} ساله` : ""}
                     {!vehicleId && veh && ` · 🚗 ${vehicleTitle(veh)}`}
                     {d.amount ? ` · ${toman(d.amount)}` : ""}
                   </div>
@@ -188,16 +200,20 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
                 <div className="flex flex-col items-end gap-1">
                   <Badge tone={tone}>{days < 0 ? `منقضی شده (${relativeDays(date)})` : days === 0 ? "امروز!" : `${fa(days)} روز مانده`}</Badge>
                   <div className="flex items-center gap-1">
-                    {!d.repeatYearly && days <= 30 && (
+                    {!yearly && days <= 30 && (
                       <Btn
                         s="sm"
                         v="soft"
                         onClick={() => {
-                          updateItem("dates", d.id, { date: addJalaliMonths(d.date > today ? d.date : today, 12) });
-                          toast("برای یک سال تمدید شد ✅");
+                          const months = renewalYears * 12;
+                          updateItem("dates", d.id, {
+                            date: addJalaliMonths(d.date > today ? d.date : today, months),
+                            ...(license ? { repeatYearly: false, validityYears: renewalYears } : {}),
+                          });
+                          toast(license ? `برای ${fa(renewalYears)} سال تمدید شد ✅` : "برای یک سال تمدید شد ✅");
                         }}
                       >
-                        تمدید ۱ ساله
+                        {license ? `تمدید ${fa(renewalYears)} ساله` : "تمدید ۱ ساله"}
                       </Btn>
                     )}
                     <IconBtn name="edit" label="ویرایش" onClick={() => setEdit({ item: d })} />
@@ -216,14 +232,53 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
                 ? "بیمه، معاینه فنی و اسناد خودرو را ثبت کن تا قبل از سررسید یادآوری شوی."
                 : "تولد، سالگرد و مناسبت‌های مهم را ثبت کن تا فراموش نشوند."
             }
-            action={
-              onOpenTemplates ? (
-                <Btn onClick={onOpenTemplates}>✨ باز کردن الگوهای آماده</Btn>
-              ) : undefined
-            }
+            action={<Btn onClick={openPicker}><Icon name="plus" className="h-4 w-4" /> افزودن</Btn>}
           />
         )}
       </div>
+      <Modal open={tplOpen} onClose={() => setTplOpen(false)} title="افزودن تاریخ / مناسبت">
+        <div className="space-y-2">
+          <p className="text-xs leading-5 text-muted">یکی از موارد را انتخاب کن تا جزئیات و عکس آن را در فرم بعدی تنظیم کنی.</p>
+          <div className="relative">
+            <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <input
+              value={pickQuery}
+              onChange={(e) => setPickQuery(e.target.value)}
+              placeholder="جستجوی مورد…"
+              aria-label="جستجوی مورد"
+              className={`${inputCls} !pr-10`}
+            />
+          </div>
+          {shownTpls.map((t) => (
+            <button
+              key={t.title}
+              type="button"
+              onClick={() => {
+                setTplOpen(false);
+                setEdit({ tpl: t });
+              }}
+              className="flex w-full items-center gap-2 rounded-xl border border-line bg-surface2/40 px-3 py-2 text-right text-sm transition hover:border-brand"
+            >
+              <span>{DATE_CATS[t.category].emoji}</span>
+              <span className="flex-1">{t.title}</span>
+              <Icon name="plus" className="h-4 w-4 text-brand" />
+            </button>
+          ))}
+          {shownTpls.length === 0 && (
+            <p className="text-xs text-muted">{availableTpls.length === 0 ? "همهٔ موارد در دسترس قبلاً اضافه شده‌اند." : "موردی پیدا نشد."}</p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setTplOpen(false);
+              setEdit({});
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line px-3 py-2.5 text-xs font-semibold text-brand transition hover:border-brand"
+          >
+            <Icon name="plus" className="h-4 w-4" /> ثبت دستی مورد
+          </button>
+        </div>
+      </Modal>
       <Modal open={!!edit} onClose={() => setEdit(undefined)} title={edit?.item ? "ویرایش" : vehicleId ? "سند / تاریخ خودرو" : "مناسبت جدید"}>
         {edit && (
           <DateForm

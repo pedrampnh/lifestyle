@@ -216,12 +216,7 @@ export default function Kanban() {
           <Empty
             emoji="🗂️"
             title="تختهٔ کارت خالی است"
-            hint="اولین کار را اضافه کن یا از الگوهای آماده استفاده کن تا خیلی سریع شروع کنی."
-            action={
-              <a href="#/templates" className="rounded-xl bg-brand px-4 py-2 text-sm font-medium text-brand-ink">
-                ✨ مشاهدهٔ الگوها
-              </a>
-            }
+            hint="اولین کار را اضافه کن تا خیلی سریع شروع کنی."
           />
         </div>
       )}

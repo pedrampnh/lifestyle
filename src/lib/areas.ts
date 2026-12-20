@@ -1,5 +1,5 @@
-/* بخش‌های زندگی: کل برنامه در این دسته‌ها تقسیم شده و هر دسته الگوهای آماده خودش را دارد.
- * این فایل تنها منبع حقیقت برای همهٔ الگوهای آماده، پیشنهادهای عادت، مدارک خودرو و مناسبت‌ها است
+/* بخش‌های زندگی: کل برنامه در این دسته‌ها تقسیم شده و هر دسته پیش‌فرض‌های خودش را دارد.
+ * این فایل تنها منبع حقیقت برای همهٔ پیش‌فرض‌ها، پیشنهادهای عادت، مدارک خودرو و مناسبت‌ها است
  * تا هیچ لیست تکراری یا ناهماهنگی در برنامه وجود نداشته باشد.
  */
 import type { DateCategory, Priority, Repeat } from "./store";
@@ -9,7 +9,7 @@ export type AreaPath = `/area/${AreaId}`;
 
 export type AreaTemplateItem =
   | { type: "task"; title: string; priority?: Priority; repeat?: Repeat }
-  | { type: "date"; title: string; category: DateCategory; repeatYearly?: boolean; amount?: number }
+  | { type: "date"; title: string; category: DateCategory; repeatYearly?: boolean; amount?: number; validityYears?: number }
   | { type: "periodic"; title: string; emoji: string; intervalDays?: number; intervalKm?: number }
   | { type: "habit"; title: string; emoji: string }
   | { type: "shop"; title: string; need?: boolean; priority?: Priority }
@@ -40,7 +40,7 @@ export type Area = {
   templates: AreaTemplate[];
 };
 
-/* ---------- الگوهای آمادهٔ «تعمیرات» گاراژ ----------
+/* ---------- پیش‌فرض‌های «تعمیرات» گاراژ ----------
  * عمداً هیچ مورد «سرویس» (روغن، فیلتر، لنت، تسمه، باتری، لاستیک و…) اینجا نیست؛
  * سرویس‌ها تب مخصوص خودشان را دارند (garage-service). این فهرست فقط تعمیرات و کارهای غیرسرویسی است. */
 export type RepairTemplate = { id: string; emoji: string; title: string; group: string; kind: "repair" | "other" };
@@ -63,6 +63,7 @@ export const GARAGE_REPAIR_TEMPLATES: RepairTemplate[] = [
   { id: "r-clutch", emoji: "🦶", title: "تعویض دیسک و صفحه کلاچ", group: "engine", kind: "repair" },
   { id: "r-radiator", emoji: "🌡️", title: "تعمیر یا تعویض رادیاتور", group: "engine", kind: "repair" },
   { id: "r-water-pump", emoji: "💧", title: "تعویض واتر پمپ", group: "engine", kind: "repair" },
+  { id: "r-serpentine-belt", emoji: "⛓️", title: "تعویض تسمه دینام", group: "engine", kind: "repair" },
   { id: "r-fuel-pump", emoji: "⛽", title: "تعمیر یا تعویض پمپ بنزین", group: "engine", kind: "repair" },
   { id: "r-shock", emoji: "🧲", title: "تعویض کمک‌فنر", group: "chassis", kind: "repair" },
   { id: "r-suspension", emoji: "🔧", title: "تعمیر جلوبندی و بوش طبق", group: "chassis", kind: "repair" },
@@ -83,7 +84,7 @@ export const GARAGE_REPAIR_TEMPLATES: RepairTemplate[] = [
   { id: "r-heater", emoji: "🔥", title: "تعمیر بخاری و فن", group: "cabin", kind: "repair" },
 ];
 
-/* الگوهای آمادهٔ تب «سایر» گاراژ: هزینه‌ها و کارهای غیرتعمیری (نگهداری ظاهر، لوازم جانبی، خسارت و اسناد) */
+/* پیش‌فرض‌های تب «سایر» گاراژ: هزینه‌ها و کارهای غیرتعمیری */
 export const GARAGE_OTHER_TEMPLATES: RepairTemplate[] = [
   { id: "o-wash", emoji: "🫧", title: "کارواش و دیتیلینگ", group: "care", kind: "other" },
   { id: "o-ceramic", emoji: "🛡️", title: "سرامیک یا PPF بدنه", group: "care", kind: "other" },
@@ -141,16 +142,16 @@ export const AREAS: Area[] = [
       },
       {
         id: "garage-papers",
-        title: "مدارک و بیمه",
-        shortLabel: "بیمه و اسناد",
+        title: "اسناد و مدارک",
+        shortLabel: "اسناد و مدارک",
         emoji: "📄",
-        hint: "بیمه شخص ثالث و بدنه، معاینهٔ فنی، عوارض، گواهینامه، کارت سوخت و خلافی",
+        hint: "بیمه، معاینهٔ فنی، عوارض، گواهینامه و سایر اسناد خودرو؛ برای هر سند می‌توان عکس آپلود کرد",
         items: [
           { type: "date", title: "بیمه شخص ثالث", category: "insurance", repeatYearly: true },
           { type: "date", title: "بیمه بدنه", category: "insurance", repeatYearly: true },
           { type: "date", title: "معاینه فنی", category: "inspection", repeatYearly: true },
           { type: "date", title: "عوارض سالانه", category: "bill", repeatYearly: true },
-          { type: "date", title: "گواهینامه رانندگی", category: "document", repeatYearly: false },
+          { type: "date", title: "گواهینامه رانندگی", category: "document", repeatYearly: false, validityYears: 5 },
           { type: "date", title: "کارت سوخت / ثبت‌نام سهمیه", category: "document", repeatYearly: false },
           { type: "date", title: "تمدید کارت هوشمند / سند", category: "document", repeatYearly: true },
           { type: "task", title: "پرداخت خلافی خودرو", priority: 2 },
@@ -353,6 +354,14 @@ export const AREAS: Area[] = [
     taskCategory: "شخصی",
     templates: [
       {
+        id: "personal-documents",
+        title: "اسناد و مدارک",
+        emoji: "🗂️",
+        hint: "شناسنامه، کارت ملی، گذرنامه و سایر اسناد؛ هر سند فیلدهای مخصوص و یادآور انقضای اختیاری دارد",
+        // این تب فرم اختصاصی PersonalDocumentsSection دارد، نه فرم عمومی تاریخ.
+        items: [],
+      },
+      {
         id: "personal-morning",
         title: "روتین صبح",
         emoji: "🌅",
@@ -393,11 +402,11 @@ export const AREAS: Area[] = [
         emoji: "🪪",
         hint: "کارت ملی، گذرنامه، مالیات و تغییر رمزهای مهم",
         items: [
-          { type: "date", title: "تمدید پاسپورت / کارت ملی", category: "document", repeatYearly: false },
           { type: "task", title: "بررسی و پرداخت مالیات شخصی", priority: 2 },
           { type: "periodic", title: "تغییر رمزهای مهم", emoji: "🔑", intervalDays: 180 },
         ],
       },
+
     ],
   },
   {
@@ -665,7 +674,7 @@ export const AREAS: Area[] = [
         title: "کارت‌های بانکی",
         shortLabel: "کارت‌های بانکی",
         emoji: "💳",
-        hint: "با قالب کارت بانکی، تصویر کارت ساخته می‌شود و یادآور انقضا و کار درخواست کارت جدید خودکار ثبت می‌شوند.",
+        hint: "اطلاعات کارت بانکی، تصویر آن و یادآور انقضا و تمدید خودکار",
         items: [
           { type: "date", title: "انقضای کارت بانکی اصلی", category: "document", repeatYearly: false },
           { type: "date", title: "انقضای کارت بانکی دوم", category: "document", repeatYearly: false },
@@ -693,7 +702,7 @@ export const AREAS: Area[] = [
 /* ---------- خروجی‌های یکپارچه برای جلوگیری از لیست‌های تکراری ---------- */
 
 export type PeriodicTemplateEntry = { emoji: string; title: string; km?: number; days?: number };
-export type DateTemplateEntry = { title: string; category: DateCategory; yearly?: boolean };
+export type DateTemplateEntry = { title: string; category: DateCategory; yearly?: boolean; validityYears?: number };
 
 /** همهٔ سرویس‌های دوره‌ای خودرو از همان الگوی واحد گاراژ */
 export function getVehiclePeriodicTemplates(): PeriodicTemplateEntry[] {
@@ -727,7 +736,7 @@ export function getGarageDateTemplates(): DateTemplateEntry[] {
   if (!tpl) return [];
   return tpl.items
     .filter((it): it is Extract<AreaTemplateItem, { type: "date" }> => it.type === "date")
-    .map((it) => ({ title: it.title, category: it.category, yearly: it.repeatYearly }));
+    .map((it) => ({ title: it.title, category: it.category, yearly: it.repeatYearly, validityYears: it.validityYears }));
 }
 
 /** مناسبت‌های شخصی/خانوادگی برای صفحهٔ مناسبت‌ها (از همان منبع واحد بخش‌ها) */
@@ -743,7 +752,7 @@ export function getOccasionTemplates(): DateTemplateEntry[] {
         if (!["birthday", "document", "other"].includes(it.category)) continue;
         if (seen.has(it.title)) continue;
         seen.add(it.title);
-        out.push({ title: it.title, category: it.category, yearly: it.repeatYearly });
+        out.push({ title: it.title, category: it.category, yearly: it.repeatYearly, validityYears: it.validityYears });
       }
     }
   }
@@ -813,7 +822,7 @@ const DATE_AREA: Record<DateCategory, AreaId> = {
   other: "personal",
 };
 
-export type AreaCollection = "tasks" | "txns" | "dates" | "periodic" | "vehicles" | "logs" | "homeItems" | "bankCards" | "habits" | "shop" | "notes";
+export type AreaCollection = "tasks" | "txns" | "dates" | "periodic" | "vehicles" | "logs" | "homeItems" | "bankCards" | "personalDocuments" | "habits" | "shop" | "notes";
 
 type AreaItemLike = { id: string; category?: string; vehicleId?: string | null; cardId?: string | null; areaTab?: string; title?: string };
 
@@ -829,6 +838,8 @@ export function areaOfItem(collection: AreaCollection, item: AreaItemLike, overr
       return "home";
     case "bankCards":
       return "finance";
+    case "personalDocuments":
+      return "personal";
     case "dates":
       if (item.vehicleId) return "garage";
       if (item.cardId) return "finance";
@@ -845,7 +856,7 @@ export function areaOfItem(collection: AreaCollection, item: AreaItemLike, overr
   }
 }
 
-/** تعیین اینکه یک مورد متعلق به کدام تب (الگوی آماده) از بخش زندگی است */
+/** تعیین اینکه یک مورد متعلق به کدام تب از بخش زندگی است */
 export function resolveItemAreaTab(
   area: Area,
   kind: AreaTemplateItem["type"],
@@ -862,6 +873,7 @@ export function resolveItemAreaTab(
     }
     // تطبیق کلیدواژه‌ای ساده برای موارد قدیمی‌تر که عنوان دلخواه دارند
     const rules: [string, RegExp][] = [
+      ["personal-documents", /شناسنامه|کارت ملی|گذرنامه|سند ازدواج/],
       ["garage-winter", /زمستان|ضدیخ|زنجیر|بخار|برف/],
       ["garage-trip", /سفر|زاپاس|مثلث|کمک‌های اولیه|بکسل|جک/],
       ["garage-papers", /بیمه|معاینه|خلافی|گواهینامه|سند|راهور|کارت سوخت|عوارض/],

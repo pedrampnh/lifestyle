@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { addItem, dateDaysLeft, periodicInfo, removeItem, updateItem, useData, type LogEntry, type Vehicle } from "@/lib/store";
 import { findArea, templateTabLabel } from "@/lib/areas";
-import { fa, formatJalali, isoToJalali, todayISO } from "@/lib/jalali";
+import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, fileToResizedDataUrl, vehiclePhotoFingerprint, vehicleTitle } from "@/lib/vehicles";
 import { PHOTO_FAILED_MESSAGE, trackGeneration, useGenerating } from "@/lib/garage-image";
 import { resolveAutomaticCarPhoto, resolveManualRealCarPhoto, styleVehiclePhoto } from "@/lib/car-photo-service";
@@ -13,7 +13,6 @@ import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
 import { GarageHero, CarSilhouette } from "./GarageHero";
 
-const KIND_LABEL = { service: "سرویس", repair: "تعمیر", other: "سایر" } as const;
 const KIND_EMOJI = { service: "🛠️", repair: "🔩", other: "📝" } as const;
 
 /* بعد از ثبت یا تغییر خودرو، اول عکس واقعی همان مدل پیدا می‌شود؛ AI فقط با دکمهٔ جداگانه است */
@@ -357,30 +356,64 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
   );
 }
 
-function LogForm({ vehicle, initial, prefill, onClose }: { vehicle: Vehicle; initial?: LogEntry; prefill?: { title: string; kind: LogEntry["kind"] }; onClose: () => void }) {
+export function LogForm({
+  vehicle,
+  initial,
+  prefill,
+  onClose,
+}: {
+  vehicle?: Vehicle | null;
+  initial?: LogEntry;
+  prefill?: { title: string; kind: LogEntry["kind"]; templateTitle?: string; emoji?: string; vehicleId?: string | null };
+  onClose: () => void;
+}) {
+  const vehicles = useData("vehicles");
+  const initialKind = initial?.kind ?? prefill?.kind ?? ("repair" as LogEntry["kind"]);
+  const initialVehicleId = initial
+    ? initial.vehicleId ?? ""
+    : prefill?.vehicleId === undefined
+      ? vehicle?.id ?? ""
+      : prefill.vehicleId ?? "";
   const [f, setF] = useState({
-    kind: initial?.kind ?? prefill?.kind ?? ("repair" as LogEntry["kind"]),
+    vehicleId: initialVehicleId,
+    kind: initialKind,
     title: initial?.title ?? prefill?.title ?? "",
+    emoji: initial?.emoji ?? prefill?.emoji ?? (initialKind === "other" ? "📝" : "🔩"),
+    templateTitle: initial?.templateTitle ?? prefill?.templateTitle,
     date: (initial?.date ?? todayISO()) as string | undefined,
-    km: initial?.km ?? (vehicle.odometer as number | undefined),
+    km: initial?.km ?? (initialVehicleId ? vehicle?.odometer : undefined),
     cost: initial?.cost,
     place: initial?.place ?? "",
     notes: initial?.notes ?? "",
   });
   const [toMoney, setToMoney] = useState(!initial);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
-  const label = vehicleTitle(vehicle);
+  const selectedVehicle = vehicles.find((v) => v.id === f.vehicleId) ?? (vehicle?.id === f.vehicleId ? vehicle : null);
+  const label = selectedVehicle ? vehicleTitle(selectedVehicle) : "";
+  const changeVehicle = (id: string) => {
+    const next = vehicles.find((v) => v.id === id);
+    setF((previous) => ({ ...previous, vehicleId: id, km: id ? (previous.km ?? next?.odometer) : undefined }));
+  };
+
   return (
     <Form
       onSubmit={() => {
         if (!f.title.trim()) return;
-        const data = { ...f, date: f.date ?? todayISO(), title: f.title.trim(), vehicleId: vehicle.id };
+        const data = {
+          ...f,
+          date: f.date ?? todayISO(),
+          title: f.title.trim(),
+          emoji: f.emoji.trim() || undefined,
+          templateTitle: f.templateTitle || undefined,
+          vehicleId: f.vehicleId || null,
+          km: f.vehicleId ? f.km : undefined,
+        };
         if (initial) {
           updateItem("logs", initial.id, data);
           // تراکنش مرتبط را با هزینه/تاریخ/شرح جدید هم‌گام کن
           if (initial.txnId) {
             if (f.cost) {
-              updateItem("txns", initial.txnId, { amount: f.cost, date: data.date, note: `${label}: ${data.title}` });
+              updateItem("txns", initial.txnId, { amount: f.cost, date: data.date, note: label ? `${label}: ${data.title}` : data.title });
             } else {
               removeItem("txns", initial.txnId);
               updateItem("logs", initial.id, { txnId: undefined });
@@ -389,11 +422,17 @@ function LogForm({ vehicle, initial, prefill, onClose }: { vehicle: Vehicle; ini
         } else {
           const logId = addItem("logs", data);
           if (f.cost && toMoney) {
-            const txnId = addItem("txns", { type: "expense", amount: f.cost, category: "خودرو", date: data.date, note: `${label}: ${data.title}` });
+            const txnId = addItem("txns", {
+              type: "expense",
+              amount: f.cost,
+              category: "خودرو",
+              date: data.date,
+              note: label ? `${label}: ${data.title}` : data.title,
+            });
             updateItem("logs", logId, { txnId });
           }
         }
-        if (f.km && f.km > vehicle.odometer) updateItem("vehicles", vehicle.id, { odometer: f.km });
+        if (selectedVehicle && f.km && f.km > selectedVehicle.odometer) updateItem("vehicles", selectedVehicle.id, { odometer: f.km });
         toast("ثبت شد");
         onClose();
       }}
@@ -420,16 +459,33 @@ function LogForm({ vehicle, initial, prefill, onClose }: { vehicle: Vehicle; ini
           این مورد از بخش «سرویس‌های دوره‌ای» ثبت شده است؛ سرویس‌های جدید را همان‌جا ثبت کن.
         </div>
       ) : null}
-      <Field label="شرح کار">
-        <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: تعویض کمک‌فنر جلو" />
+      <div className="grid grid-cols-[64px_1fr] gap-3">
+        <Field label="نماد">
+          <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
+        </Field>
+        <Field label="عنوان">
+          <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: تعمیر گیربکس" />
+        </Field>
+      </div>
+      <Field label="خودرو (اختیاری)" hint="می‌توانی فعلاً بدون خودرو ثبت کنی و بعداً آن را متصل کنی.">
+        <select className={inputCls} value={f.vehicleId} onChange={(e) => changeVehicle(e.target.value)}>
+          <option value="">بدون خودرو</option>
+          {vehicles.map((v) => (
+            <option key={v.id} value={v.id}>
+              {vehicleTitle(v)}
+            </option>
+          ))}
+        </select>
       </Field>
       <Field label="تاریخ">
         <DateInput value={f.date} onChange={(d) => set("date", d)} />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="کارکرد">
-          <NumInput value={f.km} onChange={(n) => set("km", n)} suffix="km" />
-        </Field>
+      <div className={`grid gap-3 ${selectedVehicle ? "grid-cols-2" : ""}`}>
+        {selectedVehicle && (
+          <Field label="کارکرد" hint={`کارکرد فعلی: ${money(selectedVehicle.odometer)} km`}>
+            <NumInput value={f.km} onChange={(n) => set("km", n)} suffix="km" />
+          </Field>
+        )}
         <Field label="هزینه">
           <NumInput value={f.cost} onChange={(n) => set("cost", n)} suffix="تومان" />
         </Field>
@@ -450,153 +506,154 @@ function LogForm({ vehicle, initial, prefill, onClose }: { vehicle: Vehicle; ini
   );
 }
 
-function History({ vehicle, mode = "repair", onOpenTemplates }: { vehicle: Vehicle; mode?: "repair" | "other"; onOpenTemplates?: () => void }) {
+function History({ vehicle, mode = "repair", onOpenTemplates }: { vehicle?: Vehicle | null; mode?: "repair" | "other"; onOpenTemplates?: () => void }) {
   const isOther = mode === "other";
   const logs = useData("logs");
-  const [kind, setKind] = useState<"all" | "repair">("all");
   const [edit, setEdit] = useState<LogEntry | null | undefined>(undefined);
-  const [prefill, setPrefill] = useState<{ title: string; kind: LogEntry["kind"] } | undefined>(undefined);
+  const [prefill, setPrefill] = useState<
+    { title: string; kind: LogEntry["kind"]; templateTitle?: string; emoji?: string; vehicleId?: string | null } | undefined
+  >(undefined);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const vehicleId = vehicle?.id ?? "";
   const list = useMemo(
-    () => logs.filter((l) => l.vehicleId === vehicle.id && (isOther ? l.kind === "other" : l.kind !== "other" && (kind === "all" || l.kind === kind))).sort((a, b) => b.date.localeCompare(a.date) || (b.km ?? 0) - (a.km ?? 0)),
-    [logs, vehicle.id, kind, isOther],
+    () =>
+      logs
+        .filter((l) => {
+          const inScope = vehicleId ? l.vehicleId === vehicleId || !l.vehicleId : !l.vehicleId;
+          return inScope && (isOther ? l.kind === "other" : l.kind !== "other");
+        })
+        .sort((a, b) => b.date.localeCompare(a.date) || (b.km ?? 0) - (a.km ?? 0)),
+    [logs, vehicleId, isOther],
   );
+
+  /* هر تعمیر/مورد دیگر یک کارت دارد و تمام دفعات ثبت آن داخل همان کارت جمع می‌شوند. */
+  const groups = useMemo(() => {
+    const map = new Map<string, LogEntry[]>();
+    for (const log of list) {
+      const key = `${log.vehicleId ?? "unassigned"}|${log.kind}|${(log.templateTitle ?? log.title).trim()}`;
+      const items = map.get(key) ?? [];
+      items.push(log);
+      map.set(key, items);
+    }
+    return [...map.entries()]
+      .map(([key, items]) => ({ key, items: items.sort((a, b) => b.date.localeCompare(a.date) || (b.km ?? 0) - (a.km ?? 0)) }))
+      .sort((a, b) => b.items[0].date.localeCompare(a.items[0].date) || (b.items[0].km ?? 0) - (a.items[0].km ?? 0));
+  }, [list]);
+
+  const toggleGroup = (key: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const repeat = (log: LogEntry) => {
+    setPrefill({ title: log.title, kind: log.kind, templateTitle: log.templateTitle, emoji: log.emoji, vehicleId: log.vehicleId ?? "" });
+    setEdit(null);
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {onOpenTemplates && (
           <Btn onClick={onOpenTemplates}>
-            <Icon name="spark" className="h-4 w-4" /> الگوهای آماده
+            <Icon name="plus" className="h-4 w-4" /> افزودن
           </Btn>
-        )}
-        <Btn
-          v="soft"
-          onClick={() => {
-            setPrefill({ title: "", kind: mode });
-            setEdit(null);
-          }}
-        >
-          <Icon name="plus" className="h-4 w-4" /> مورد جدید
-        </Btn>
-        {!isOther && (
-          <select aria-label="فیلتر نوع" className={`${inputCls} !w-auto`} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-            <option value="all">همه</option>
-            <option value="repair">تعمیرات</option>
-          </select>
         )}
         <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">
           {isOther
-            ? "هزینه‌ای را که تعمیر یا سرویس نیست (کارواش، لوازم جانبی، خسارت و…) از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «مورد جدید» را بزن."
-            : "تعمیر را از الگوهای آماده انتخاب کن؛ اگر در فهرست نبود، «مورد جدید» را بزن. سرویس‌ها در تب «سرویس‌های دوره‌ای» ثبت می‌شوند."}
+            ? "بدون خودرو هم می‌توانی مورد ثبت کنی؛ نماد و جزئیات را مثل سرویس‌ها خودت انتخاب کن."
+            : "بدون خودرو هم می‌توانی تعمیر ثبت کنی؛ برای ثبت دوباره از «+ ثبت دوباره» همان کارت استفاده کن."}
         </span>
       </div>
-      <div className="relative space-y-3 before:absolute before:bottom-2 before:right-[19px] before:top-2 before:w-px before:bg-line">
-        {list.map((l) => (
-          <div key={l.id} className="relative flex gap-3">
-            <div className="z-10 grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-lg">{KIND_EMOJI[l.kind]}</div>
-            <Card className="flex-1 !p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <div className="text-sm font-bold">{l.title}</div>
-                    {l.kind === "service" && <Badge tone="brand">از سرویس دوره‌ای</Badge>}
-                  </div>
-                  <div className="mt-0.5 text-xs text-muted">
-                    {formatJalali(l.date)}
-                    {l.km !== undefined && ` · ${money(l.km)} km`}
-                    {l.place && ` · ${l.place}`}
-                  </div>
+      <div className="space-y-3">
+        {groups.map(({ key, items }) => {
+          const latest = items[0];
+          const open = expanded.has(key);
+          return (
+            <Card key={key} className="!p-3">
+              <div className="flex items-start gap-3">
+                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface2 text-2xl">{latest.emoji || KIND_EMOJI[latest.kind]}</div>
+                <div className="min-w-0 flex-1">
+                  <button type="button" onClick={() => toggleGroup(key)} aria-expanded={open} className="w-full rounded-lg text-right">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="truncate text-sm font-bold">{latest.title}</div>
+                      {items.length > 1 && <Badge tone="brand">{fa(items.length)} بار ثبت</Badge>}
+                      {!latest.vehicleId && <Badge tone="gray">بدون خودرو</Badge>}
+                      {latest.kind === "service" && <Badge tone="brand">از سرویس دوره‌ای</Badge>}
+                    </div>
+                    <div className="mt-1 text-xs text-muted">
+                      آخرین ثبت: {formatJalali(latest.date)}
+                      {latest.km !== undefined && ` · ${money(latest.km)} km`}
+                      {latest.place && ` · ${latest.place}`}
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-brand">
+                      <Icon name="chevron" className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : "-rotate-90"}`} />
+                      {open ? "بستن سوابق" : items.length > 1 ? `مشاهدهٔ ${fa(items.length)} سابقه` : "مشاهدهٔ جزئیات"}
+                    </div>
+                  </button>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {l.cost ? <Badge tone="brand">{toman(l.cost)}</Badge> : null}
-                  <IconBtn name="edit" label="ویرایش" onClick={() => setEdit(l)} />
-                </div>
+                {latest.cost ? <Badge tone="brand">{toman(latest.cost)}</Badge> : null}
               </div>
-              {l.notes && <p className="mt-1.5 text-xs text-muted">{l.notes}</p>}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Btn s="sm" v="soft" onClick={() => repeat(latest)}>
+                  <Icon name="plus" className="h-4 w-4" /> ثبت دوباره
+                </Btn>
+                <Btn s="sm" v="ghost" onClick={() => setEdit(latest)}>
+                  <Icon name="edit" className="h-4 w-4" /> ویرایش
+                </Btn>
+              </div>
+              {open && (
+                <div className="mt-3 space-y-2 border-t border-line pt-3 anim-fade">
+                  {items.map((log, index) => (
+                    <div key={log.id} className="flex items-start gap-2 rounded-xl bg-surface2/60 px-3 py-2">
+                      <span className="mt-0.5 text-lg">{log.emoji || KIND_EMOJI[log.kind]}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold">{index === 0 ? "آخرین ثبت" : `ثبت ${fa(items.length - index)}`}</div>
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          {formatJalali(log.date)}
+                          {log.km !== undefined && ` · ${money(log.km)} km`}
+                          {log.cost ? ` · ${toman(log.cost)}` : ""}
+                          {log.place && ` · ${log.place}`}
+                          {!log.vehicleId && " · بدون خودرو"}
+                        </div>
+                        {log.notes && <p className="mt-1 text-[11px] leading-5 text-muted">{log.notes}</p>}
+                      </div>
+                      <IconBtn name="edit" label={`ویرایش ثبت ${formatJalali(log.date)}`} onClick={() => setEdit(log)} />
+                    </div>
+                  ))}
+                </div>
+              )}
             </Card>
-          </div>
-        ))}
+          );
+        })}
       </div>
-      {list.length === 0 && (
+      {groups.length === 0 && (
         <Empty
           emoji={isOther ? "📝" : "🧰"}
           title={isOther ? "موردی ثبت نشده" : "تعمیری ثبت نشده"}
-          hint={isOther ? "هزینه‌های متفرقهٔ خودرو را اینجا ثبت کن تا کنار تعمیرات در هزینهٔ نگهداری حساب شوند." : "هر تعمیر را اینجا ثبت کن تا همیشه سابقهٔ خودرو دستت باشد."}
+          hint={vehicle ? "می‌توانی مورد جدید ثبت کنی یا موردی را بدون خودرو اضافه کنی." : "بدون ثبت خودرو هم می‌توانی شروع کنی؛ بعداً مورد را به خودرو متصل کن."}
           action={
             onOpenTemplates ? (
               <Btn onClick={onOpenTemplates}>
-                <Icon name="spark" className="h-4 w-4" /> باز کردن الگوهای آماده
+                <Icon name="plus" className="h-4 w-4" /> افزودن
               </Btn>
             ) : undefined
           }
         />
       )}
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش" : isOther ? "ثبت مورد جدید" : "ثبت تعمیر جدید"}>
-        {edit !== undefined && <LogForm key={edit?.id ?? `new:${prefill?.title ?? ""}`} vehicle={vehicle} initial={edit ?? undefined} prefill={edit ? undefined : prefill} onClose={() => setEdit(undefined)} />}
+        {edit !== undefined && (
+          <LogForm
+            key={edit?.id ?? `new:${prefill?.vehicleId ?? "none"}:${prefill?.title ?? ""}`}
+            vehicle={vehicle}
+            initial={edit ?? undefined}
+            prefill={edit ? undefined : prefill}
+            onClose={() => setEdit(undefined)}
+          />
+        )}
       </Modal>
-    </div>
-  );
-}
-
-function Costs({ vehicle }: { vehicle: Vehicle }) {
-  const logs = useData("logs").filter((l) => l.vehicleId === vehicle.id);
-  const total = logs.reduce((s, l) => s + (l.cost ?? 0), 0);
-  const byYear = new Map<number, number>();
-  logs.forEach((l) => {
-    const y = isoToJalali(l.date).jy;
-    byYear.set(y, (byYear.get(y) ?? 0) + (l.cost ?? 0));
-  });
-  const years = [...byYear.entries()].sort((a, b) => b[0] - a[0]);
-  const maxY = Math.max(1, ...years.map((y) => y[1]));
-  const kinds = (["service", "repair", "other"] as const).map((k) => ({ k, sum: logs.filter((l) => l.kind === k).reduce((s, l) => s + (l.cost ?? 0), 0) }));
-  const kms = logs.map((l) => l.km).filter((x): x is number => !!x);
-  const span = kms.length > 1 ? Math.max(...kms) - Math.min(...kms) : 0;
-  const top = [...logs].filter((l) => l.cost).sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0)).slice(0, 5);
-  return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
-        <Stat label="مجموع هزینه نگهداری" value={money(total)} sub="تومان" emoji="💸" />
-        <Stat label="هزینه هر کیلومتر" value={span ? money(total / span) : "—"} sub={span ? "تومان بر km" : "داده کافی نیست"} emoji="📏" tone="amber" />
-      </div>
-      <Card>
-        <div className="mb-2 text-sm font-bold">هزینه به تفکیک سال</div>
-        <div className="space-y-2">
-          {years.map(([y, s]) => (
-            <div key={y}>
-              <div className="flex justify-between text-xs">
-                <span>{fa(y)}</span>
-                <span className="text-muted">{toman(s)}</span>
-              </div>
-              <div className="mt-1 h-2 rounded-full bg-surface2">
-                <div className="h-full rounded-full bg-brand" style={{ width: `${(s / maxY) * 100}%` }} />
-              </div>
-            </div>
-          ))}
-          {!years.length && <div className="text-xs text-muted">هنوز هزینه‌ای ثبت نشده.</div>}
-        </div>
-      </Card>
-      <Card>
-        <div className="mb-2 text-sm font-bold">به تفکیک نوع</div>
-        <div className="grid grid-cols-3 gap-2 text-center">
-          {kinds.map(({ k, sum }) => (
-            <div key={k} className="rounded-xl bg-surface2 p-2">
-              <div className="text-lg">{KIND_EMOJI[k]}</div>
-              <div className="text-xs text-muted">{KIND_LABEL[k]}</div>
-              <div className="text-sm font-bold">{money(sum)}</div>
-            </div>
-          ))}
-        </div>
-      </Card>
-      {top.length > 0 && (
-        <Card>
-          <div className="mb-2 text-sm font-bold">گران‌ترین هزینه‌ها</div>
-          {top.map((l) => (
-            <div key={l.id} className="flex justify-between border-b border-line py-1.5 text-sm last:border-0">
-              <span>{l.title}</span>
-              <span className="text-muted">{toman(l.cost)}</span>
-            </div>
-          ))}
-        </Card>
-      )}
     </div>
   );
 }
@@ -623,7 +680,7 @@ function OverviewCard({ title, emoji, count, onMore, children }: { title: string
   );
 }
 
-/* تب «همه» گاراژ: خلاصهٔ سرویس‌ها، بیمه و اسناد و آخرین تعمیرات خودروی انتخاب‌شده */
+/* تب «همه» گاراژ: خلاصهٔ سرویس‌ها، اسناد و مدارک و آخرین تعمیرات خودروی انتخاب‌شده */
 function GarageOverview({ vehicle, onGoto }: { vehicle: Vehicle; onGoto: (tab: string) => void }) {
   const periodicAll = useData("periodic");
   const datesAll = useData("dates");
@@ -674,8 +731,8 @@ function GarageOverview({ vehicle, onGoto }: { vehicle: Vehicle; onGoto: (tab: s
         ))}
       </OverviewCard>
 
-      <OverviewCard title="بیمه و اسناد" emoji="📄" count={docs.length} onMore={() => onGoto("garage-papers")}>
-        {docs.length === 0 && emptyRow("بیمه، معاینهٔ فنی و مدارک خودرو را در تب «بیمه و اسناد» ثبت کن.", "garage-papers")}
+      <OverviewCard title="اسناد و مدارک" emoji="📄" count={docs.length} onMore={() => onGoto("garage-papers")}>
+        {docs.length === 0 && emptyRow("بیمه، معاینهٔ فنی و سایر اسناد خودرو را در تب «اسناد و مدارک» ثبت کن.", "garage-papers")}
         {docs.slice(0, 4).map(({ d, days }) => (
           <div key={d.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
             <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">📄</div>
@@ -692,7 +749,7 @@ function GarageOverview({ vehicle, onGoto }: { vehicle: Vehicle; onGoto: (tab: s
         {recent.length === 0 && emptyRow("هنوز تعمیری ثبت نشده؛ از تب «تعمیرات» شروع کن.", "garage-repair")}
         {recent.slice(0, 3).map((l) => (
           <div key={l.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{KIND_EMOJI[l.kind]}</div>
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{l.emoji || KIND_EMOJI[l.kind]}</div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-semibold">{l.title}</div>
               <div className="text-[11px] text-muted">
@@ -785,9 +842,10 @@ export default function Cars({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicles.length]);
 
+  const scopedLogs = logs.filter((l) => (vehicle ? l.vehicleId === vehicle.id || !l.vehicleId : !l.vehicleId));
   const vehicleItemsCount = vehicle
-    ? periodic.filter((p) => p.vehicleId === vehicle.id).length + datesAll.filter((d) => d.vehicleId === vehicle.id).length + logs.filter((l) => l.vehicleId === vehicle.id).length
-    : 0;
+    ? periodic.filter((p) => p.vehicleId === vehicle.id).length + datesAll.filter((d) => d.vehicleId === vehicle.id).length + scopedLogs.length
+    : scopedLogs.length;
   const allCount = vehicleItemsCount + (getTemplateCount ? getTemplateCount("all", vehicle?.id) : 0);
   const templateTabs = garageArea.templates.map((t) => ({
     v: t.id,
@@ -796,31 +854,24 @@ export default function Cars({
       t.id === "garage-service" && vehicle
         ? alerts
         : t.id === "garage-repair" || t.id === "garage-other"
-          ? vehicle
-            ? logs.filter((l) => l.vehicleId === vehicle.id && (t.id === "garage-other" ? l.kind === "other" : l.kind !== "other")).length || undefined
-            : undefined
+          ? scopedLogs.filter((l) => (t.id === "garage-other" ? l.kind === "other" : l.kind !== "other")).length || undefined
           : getTemplateCount
             ? getTemplateCount(t.id, vehicle?.id)
             : undefined,
   }));
-  /* همان نوار تب همهٔ بخش‌ها: «همه» + الگوها (از جمله «تعمیرات» بعد از «بیمه و اسناد») + هزینه‌ها */
+  /* نوار تب‌های گاراژ: «همه» و تب‌های بخش‌ها؛ تب جداگانهٔ هزینه‌ها حذف شده است. */
   const tabOptions = [
     { v: "all", label: "📋 همه", count: allCount || undefined },
     ...templateTabs,
-    ...(vehicle
-      ? [
-          { v: "costs", label: "💸 هزینه‌ها" },
-        ]
-      : []),
   ];
-  const activeTab = !vehicle && (tab === "garage-repair" || tab === "garage-other" || tab === "costs") ? "all" : tab;
+  const activeTab = tab;
 
   return (
     <div className="space-y-4">
       {!embedded && (
         <PageHeader
           title="گاراژ"
-          sub="خودروها، سرویس‌ها، تعمیرات، بیمه و هزینه‌ها"
+          sub="خودروها، سرویس‌ها، تعمیرات و اسناد و مدارک"
           action={
             <Btn s="sm" onClick={() => setEdit(null)}>
               <Icon name="plus" className="h-4 w-4" /> خودروی جدید
@@ -902,7 +953,7 @@ export default function Cars({
         </>
       )}
 
-      {/* نوار تب‌های یکپارچهٔ گاراژ: همه + همهٔ الگوهای آماده (فعلی و آینده) + هزینه‌ها */}
+      {/* نوار تب‌های یکپارچهٔ گاراژ */}
       <Tabs value={activeTab} onChange={setTab} options={tabOptions} />
 
       {activeTab === "all" && (
@@ -929,10 +980,13 @@ export default function Cars({
           {renderTemplateTab && renderTemplateTab("garage-papers", vehicle?.id)}
         </div>
       )}
-      {activeTab === "garage-other" && vehicle && <History vehicle={vehicle} mode="other" onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-other", vehicle.id) : undefined} />}
-      {activeTab === "garage-repair" && vehicle && <History vehicle={vehicle} onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-repair", vehicle.id) : undefined} />}
-      {activeTab === "costs" && vehicle && <Costs vehicle={vehicle} />}
-      {activeTab !== "all" && activeTab !== "garage-service" && activeTab !== "garage-papers" && activeTab !== "garage-repair" && activeTab !== "garage-other" && activeTab !== "costs" && renderTemplateTab && renderTemplateTab(activeTab, vehicle?.id)}
+      {activeTab === "garage-other" && (
+        <History vehicle={vehicle ?? null} mode="other" onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-other", vehicle?.id) : undefined} />
+      )}
+      {activeTab === "garage-repair" && (
+        <History vehicle={vehicle ?? null} onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-repair", vehicle?.id) : undefined} />
+      )}
+      {activeTab !== "all" && activeTab !== "garage-service" && activeTab !== "garage-papers" && activeTab !== "garage-repair" && activeTab !== "garage-other" && renderTemplateTab && renderTemplateTab(activeTab, vehicle?.id)}
       {activeTab === "garage-service" && !vehicle && renderTemplateTab && renderTemplateTab("garage-service", undefined)}
 
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش خودرو" : "خودروی جدید"}>

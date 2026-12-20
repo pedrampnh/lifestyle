@@ -34,12 +34,16 @@ import {
   type AreaTemplateItem,
 } from "@/lib/areas";
 import { addDays, fa, formatJalali, todayISO } from "@/lib/jalali";
+import { isLicenseTitle, licenseValidityYears, LEGACY_LICENSE_VALIDITY_YEARS, NEW_LICENSE_VALIDITY_YEARS } from "@/lib/date-rules";
 import { clearIntent, peekIntent } from "@/lib/nav";
-import { Btn, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, Segmented, Tabs, confirmDelete, inputCls, toast, toman } from "../ui";
-import Cars from "./Cars";
+import { Btn, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PhotoField, Segmented, Tabs, confirmDelete, inputCls, toast, toman } from "../ui";
+import Cars, { LogForm } from "./Cars";
+import { DateForm } from "./Dates";
+import { PeriodicForm } from "./Periodic";
 import { HomeItemsSection } from "./HomeView";
-import { BankCardForm, BankCardsSection } from "./BankCards";
+import { BankCardsSection } from "./BankCards";
 import TemplatePicker from "./TemplatePicker";
+import { PersonalDocumentForm, PersonalDocumentsSection, type PersonalDocumentFormState } from "./PersonalDocuments";
 
 const dayDiff = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const dayLabel = (n: number) => (n === 0 ? "امروز" : n < 0 ? `${fa(-n)} روز پیش` : `${fa(n)} روز دیگر`);
@@ -89,22 +93,17 @@ function Empty2({ children }: { children: ReactNode }) {
 
 /* نوار اکشن یکپارچهٔ همهٔ بخش‌ها و تب‌ها (عیناً مثل گاراژ) */
 function UnifiedActionBar({
-  onOpenTemplates,
   onAddNew,
-  addLabel = "مورد جدید",
+  addLabel = "افزودن",
   hint,
 }: {
-  onOpenTemplates: () => void;
   onAddNew: () => void;
   addLabel?: string;
   hint?: string;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Btn onClick={onOpenTemplates}>
-        <Icon name="spark" className="h-4 w-4" /> الگوهای آماده
-      </Btn>
-      <Btn v="soft" onClick={onAddNew}>
+      <Btn onClick={onAddNew}>
         <Icon name="plus" className="h-4 w-4" /> {addLabel}
       </Btn>
       {hint && <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">{hint}</span>}
@@ -134,6 +133,8 @@ function QuickAddForm({
   const [repeat, setRepeat] = useState<Repeat>("none");
   const [shopKind, setShopKind] = useState<"need" | "wish">("need");
   const [body, setBody] = useState("");
+  const [photo, setPhoto] = useState<string | undefined>();
+  const [validityYears, setValidityYears] = useState<number>(NEW_LICENSE_VALIDITY_YEARS);
 
   const kinds: { v: AreaTemplateItem["type"]; label: string }[] = [
     { v: "task", label: "کار" },
@@ -145,12 +146,18 @@ function QuickAddForm({
   ];
 
   const defaultDateCat = (): DateCategory => {
-    if (area.id === "garage") return "insurance";
+    const value = title.trim();
+    if (/بیمه/.test(value)) return "insurance";
+    if (/معاینه/.test(value)) return "inspection";
+    if (/عوارض|قبض|مالیات/.test(value)) return "bill";
+    if (/گواهینامه|گذرنامه|کارت ملی|سند|مدارک|کارت/.test(value)) return "document";
     if (area.id === "family") return "birthday";
-    if (area.id === "finance") return "document";
     if (area.id === "home") return "bill";
+    if (area.id === "finance" || areaTab === "personal-documents") return "document";
+    if (area.id === "garage") return "document";
     return "other";
   };
+  const license = isLicenseTitle(title);
 
   return (
     <Form
@@ -166,7 +173,15 @@ function QuickAddForm({
             id = addItem("tasks", { title: clean, priority, category: area.taskCategory, done: false, repeat, due, subtasks: [], areaTab: tag });
             break;
           case "date":
-            id = addItem("dates", { title: clean, date: due ?? todayISO(), category: defaultDateCat(), repeatYearly, areaTab: tag });
+            id = addItem("dates", {
+              title: clean,
+              date: due ?? todayISO(),
+              category: defaultDateCat(),
+              repeatYearly: license ? false : repeatYearly,
+              validityYears: license ? licenseValidityYears(validityYears) : undefined,
+              photo,
+              areaTab: tag,
+            });
             break;
           case "periodic":
             id = addItem("periodic", { title: clean, emoji: emoji || "🔁", intervalDays: intervalDays || 30, lastDate: todayISO(), areaTab: tag });
@@ -239,10 +254,20 @@ function QuickAddForm({
           <Field label="تاریخ مناسبت / سررسید">
             <DateInput value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
           </Field>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={repeatYearly} onChange={(e) => setRepeatYearly(e.target.checked)} />
-            هر سال تکرار شود
-          </label>
+          {license ? (
+            <Field label="اعتبار گواهینامه" hint="جدید: ۵ سال · قدیمی: ۱۰ سال">
+              <select className={inputCls} value={validityYears} onChange={(e) => setValidityYears(Number(e.target.value))}>
+                <option value={5}>۵ ساله (جدید)</option>
+                <option value={10}>۱۰ ساله (قدیمی)</option>
+              </select>
+            </Field>
+          ) : (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={repeatYearly} onChange={(e) => setRepeatYearly(e.target.checked)} />
+              هر سال تکرار شود
+            </label>
+          )}
+          <PhotoField value={photo} onChange={setPhoto} />
         </>
       )}
 
@@ -283,16 +308,54 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const [draft, setDraft] = useState("");
   const [picker, setPicker] = useState<{ templateId: string; vehicleId?: string } | null>(null);
   const [quickAdd, setQuickAdd] = useState<{ tabId?: string; kind?: AreaTemplateItem["type"] } | null>(null);
-  const [newCardOpen, setNewCardOpen] = useState(false);
+  /* ثبت دستیِ موارد وابسته به خودرو (سرویس، سند، تعمیر) با همان فرم‌های اختصاصی */
+  const [garageForm, setGarageForm] = useState<{ kind: "log" | "periodic" | "date"; vehicleId: string; mode?: "repair" | "other" } | null>(null);
+  const [documentForm, setDocumentForm] = useState<PersonalDocumentFormState | null>(null);
 
-  // اگر کاربر از صفحهٔ «فهرست الگوها» با intent باز شدن الگوها وارد شود، پنجرهٔ واحد فوراً باز می‌شود
+  // اگر از صفحهٔ توسعه‌دهنده با intent وارد شود، پنجرهٔ افزودن فوراً باز می‌شود
   useEffect(() => {
     const it = peekIntent(area.path);
-    if (it?.templates === "open") {
-      setPicker({ templateId: area.templates[0]?.id ?? "" });
+    if (it?.templates !== "open") return;
+    // intent را در فریم بعد مصرف می‌کنیم تا setState هم‌زمان با بدنهٔ effect انجام نشود.
+    const frame = window.requestAnimationFrame(() => {
+      const first = area.templates[0];
+      if (first?.id === "personal-documents") setActiveTab(first.id);
+      else setPicker({ templateId: first?.id ?? "" });
       clearIntent();
-    }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [area.path, area.templates]);
+
+  /* «ثبت دستی مورد» داخل پنجرهٔ افزودن: برای گاراژ فرم اختصاصی همان تب باز می‌شود */
+  const openManual = (templateId: string, vehicleId?: string) => {
+    const tpl = area.templates.find((t) => t.id === templateId);
+    setPicker(null);
+    if (templateId === "personal-documents") {
+      setDocumentForm({});
+      return;
+    }
+    // تعمیرات و سایر مانند سرویس‌های عمومی، بدون خودرو هم قابل ثبت دستی هستند.
+    if (area.id === "garage" && (templateId === "garage-repair" || templateId === "garage-other")) {
+      setGarageForm({
+        kind: "log",
+        vehicleId: vehicleId ?? data.vehicles[data.vehicles.length - 1]?.id ?? "",
+        mode: templateId === "garage-other" ? "other" : "repair",
+      });
+      return;
+    }
+    const vehicleBound = area.id === "garage" && (templateId === "garage-service" || templateId === "garage-papers");
+    if (vehicleBound) {
+      const vid = vehicleId ?? data.vehicles[data.vehicles.length - 1]?.id;
+      if (!vid) {
+        toast("ابتدا یک خودرو در گاراژ ثبت کن");
+        return;
+      }
+      if (templateId === "garage-service") setGarageForm({ kind: "periodic", vehicleId: vid });
+      else setGarageForm({ kind: "date", vehicleId: vid });
+      return;
+    }
+    setQuickAdd({ tabId: templateId, kind: defaultKindOfTemplate(tpl) });
+  };
 
   const today = todayISO();
   const of = (c: Parameters<typeof areaOfItem>[0], item: { id: string; category?: string; vehicleId?: string | null; cardId?: string | null }) =>
@@ -301,7 +364,9 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const tasks = data.tasks.filter((t) => of("tasks", t));
   const openTasks = tasks.filter((t) => !t.done).sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.priority - b.priority);
   const doneCount = tasks.length - openTasks.length;
-  const dates = data.dates.filter((d) => of("dates", d)).sort((a, b) => dateDaysLeft(a).days - dateDaysLeft(b).days);
+  // یادآورهای متصل به سند شخصی داخل کارت همان سند نمایش داده می‌شوند، نه به‌عنوان تاریخ عمومی.
+  const dates = data.dates.filter((d) => of("dates", d) && !d.documentId).sort((a, b) => dateDaysLeft(a).days - dateDaysLeft(b).days);
+  const documentReminders = data.dates.filter((d) => of("dates", d) && !!d.documentId);
   const periodic = data.periodic.filter((p) => !p.vehicleId && of("periodic", p));
   const habits = data.habits.filter((h) => of("habits", h));
   const shop = data.shop.filter((s) => !s.bought && of("shop", s));
@@ -309,10 +374,11 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const txns = data.txns.filter((t) => of("txns", t)).sort((a, b) => b.date.localeCompare(a.date));
   const homeItems = area.id === "home" ? data.homeItems : [];
   const bankCards = area.id === "finance" ? data.bankCards : [];
+  const personalDocuments = area.id === "personal" ? data.personalDocuments.filter((document) => document.areaTab === "personal-documents") : [];
 
   const monthPrefix = today.slice(0, 7);
   const monthSpend = txns.filter((t) => t.type === "expense" && t.date.slice(0, 7) === monthPrefix).reduce((sum, t) => sum + t.amount, 0);
-  const upcoming = dates.filter((d) => {
+  const upcoming = [...dates, ...documentReminders].filter((d) => {
     const n = dateDaysLeft(d).days;
     return n >= 0 && n <= 30;
   }).length;
@@ -359,6 +425,8 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
       if (tab) ensure(tab).notes.push(x);
     });
     return map;
+    // آرایه‌های وابسته هر رندر از فیلتر دادهٔ immutable ساخته می‌شوند.
+    // eslint-disable-next-line react-hooks/preserve-manual-memoization
   }, [area, openTasks, dates, periodic, habits, shop, notes]);
 
   const countOfTab = (tabId: string) => {
@@ -367,6 +435,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
     if (tabId === "home-maintenance") return base + homeItems.length;
     if (tabId === "finance-cards") return base + bankCards.length;
     if (tabId === "finance-budget") return base + txns.length;
+    if (tabId === "personal-documents") return personalDocuments.length;
     return base;
   };
 
@@ -418,7 +487,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
         <Empty
           emoji={area.templates.find((x) => x.id === activeTab)?.emoji ?? area.emoji}
           title="هنوز موردی در این بخش ثبت نشده"
-          hint={emptyHint ?? "از دکمهٔ «الگوهای آماده» یا «مورد جدید» بالا استفاده کن تا خیلی سریع شروع کنی."}
+          hint={emptyHint ?? "با دکمهٔ «افزودن» بالا شروع کن."}
         />
       );
     }
@@ -472,6 +541,9 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
             {dList.length === 0 && <Empty2>تاریخی ثبت نشده است.</Empty2>}
             {dList.map((d) => {
               const n = dateDaysLeft(d).days;
+              const license = isLicenseTitle(d.title);
+              const yearly = d.repeatYearly && !license;
+              const validity = licenseValidityYears(d.validityYears, LEGACY_LICENSE_VALIDITY_YEARS);
               return (
                 <div key={d.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
                   <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{d.cardId ? "💳" : "📅"}</div>
@@ -479,7 +551,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     <div className="truncate text-sm font-semibold">{d.title}</div>
                     <div className="text-[11px] text-muted">
                       {formatJalali(d.date)} • <span className={n <= 14 ? "font-semibold text-red-500" : ""}>{dayLabel(n)}</span>
-                      {d.repeatYearly ? " • سالانه" : ""}
+                      {yearly ? " • سالانه" : license ? ` • اعتبار ${fa(validity)} ساله` : ""}
                       {d.cardId ? " • خودکار" : ""}
                     </div>
                   </div>
@@ -650,7 +722,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
     const isService = templateId === "garage-service";
     const hasItems = b.tasks.length + b.dates.length + b.periodic.length + b.habits.length + b.shop.length + b.notes.length > 0;
 
-    // داخل تب «بیمه و اسناد» وقتی خودرو هست، DatesList دکمه‌های خودش را دارد و زیرش فقط کارهای مرتبط مثل خلافی نمایش داده می‌شوند
+    // داخل تب «اسناد و مدارک» وقتی خودرو هست، DatesList دکمه‌های خودش را دارد
     if (isPapers && vehicleId) {
       if (!b.tasks.length && !b.notes.length && !b.shop.length) return null;
       return renderRows({
@@ -667,9 +739,8 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
     return (
       <div className="space-y-4">
         <UnifiedActionBar
-          onOpenTemplates={() => setPicker({ templateId, vehicleId })}
-          onAddNew={() => setQuickAdd({ tabId: templateId, kind: defaultKindOfTemplate(tpl) })}
-          hint={tpl ? `${tpl.hint}` : "مورد موردنظر را از الگوهای آماده انتخاب کن یا مورد جدید ثبت کن."}
+          onAddNew={() => setPicker({ templateId, vehicleId })}
+          hint={tpl ? `${tpl.hint}` : "یکی از موارد را انتخاب کن یا مورد دلخواهت را ثبت کن."}
         />
         {isService && !vehicleId && !hasItems ? (
           <Empty emoji="🚗" title="ابتدا یک خودرو ثبت کن" hint="برای ثبت سرویس‌های دوره‌ای بر اساس کیلومتر و زمان، ابتدا از دکمهٔ بالا خودرویت را اضافه کن." />
@@ -689,17 +760,16 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
     );
   };
 
-  const renderGarageActionBar = (_templateId: string, vehicleId?: string) => (
+  const renderGarageActionBar = (templateId: string, vehicleId?: string) => (
     <UnifiedActionBar
-      onOpenTemplates={() => setPicker({ templateId: area.templates[0]?.id ?? "", vehicleId })}
-      onAddNew={() => setQuickAdd({ tabId: undefined, kind: "task" })}
-      hint="موارد آماده را از «الگوهای آماده» انتخاب کن یا با «مورد جدید» مورد دلخواهت را ثبت کن."
+      onAddNew={() => setPicker({ templateId: templateId === "all" ? area.templates[0]?.id ?? "" : templateId, vehicleId })}
+      hint="یکی از موارد را انتخاب کن یا مورد دلخواهت را ثبت کن."
     />
   );
 
   /* تب‌های افقی یکپارچه برای ۷ بخش دیگر (خودکار از روی area.templates ساخته می‌شود) */
   const totalCount =
-    openTasks.length + dates.length + periodic.length + habits.length + shop.length + notes.length + txns.length + homeItems.length + bankCards.length;
+    openTasks.length + dates.length + periodic.length + habits.length + shop.length + notes.length + txns.length + homeItems.length + bankCards.length + personalDocuments.length;
   const nonGarageTabOptions = [
     { v: "all", label: "📋 همه", count: totalCount || undefined },
     ...area.templates.map((t) => ({
@@ -739,7 +809,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
         </div>
       </section>
 
-      {/* گاراژ: همان نوار تب یکپارچه شامل همهٔ الگوهای آماده (فعلی و آینده) + تاریخچه و هزینه‌ها */}
+      {/* گاراژ: نوار تب یکپارچهٔ بخش‌ها */}
       {area.id === "garage" ? (
         <Cars
           embedded
@@ -755,21 +825,18 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
           {/* نوار تب‌های افقی یکپارچه برای همهٔ بخش‌های زندگی */}
           <Tabs value={activeTab} onChange={setActiveTab} options={nonGarageTabOptions} />
 
-          {/* نوار اکشن یکپارچه: «الگوهای آماده» + «مورد جدید» دقیقاً مثل گاراژ */}
-          <UnifiedActionBar
-            onOpenTemplates={() => setPicker({ templateId: activeTemplate?.id ?? area.templates[0]?.id ?? "" })}
-            onAddNew={() =>
-              activeTab === "finance-cards"
-                ? setNewCardOpen(true)
-                : setQuickAdd({ tabId: activeTab, kind: defaultKindOfTemplate(activeTemplate) })
-            }
-            addLabel={activeTab === "finance-cards" ? "ثبت کارت جدید" : "مورد جدید"}
-            hint={
-              activeTemplate
-                ? `${activeTemplate.hint}`
-                : "موارد آماده را از «الگوهای آماده» انتخاب کن یا با «مورد جدید» مورد دلخواهت را ثبت کن."
-            }
-          />
+          {/* نوار اکشن یکپارچهٔ همهٔ بخش‌ها؛ اسناد شخصی فرم اختصاصی خودش را دارد */}
+          {activeTab !== "personal-documents" && (
+            <UnifiedActionBar
+              onAddNew={() =>
+                setPicker({
+                  templateId:
+                    activeTemplate?.id ?? area.templates.find((template) => template.id !== "personal-documents")?.id ?? area.templates[0]?.id ?? "",
+                })
+              }
+              hint={activeTemplate ? `${activeTemplate.hint}` : "یکی از موارد را انتخاب کن یا مورد دلخواهت را ثبت کن."}
+            />
+          )}
 
           {/* محتوای تب «همه» */}
           {activeTab === "all" && (
@@ -790,6 +857,14 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                 </section>
               )}
               {area.id === "home" && <HomeItemsSection compact />}
+              {area.id === "personal" && (
+                <PersonalDocumentsSection
+                  compact
+                  onAdd={(kind) => setDocumentForm({ kind })}
+                  onEdit={(document) => setDocumentForm({ initial: document })}
+                  onOpenAll={() => setActiveTab("personal-documents")}
+                />
+              )}
               {renderRows({
                 tList: openTasks,
                 dList: dates,
@@ -807,7 +882,13 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
             <div className="space-y-4">
               {activeTab === "finance-cards" && <BankCardsSection hideActionBar />}
               {activeTab === "home-maintenance" && <HomeItemsSection />}
-              {activeBucket &&
+              {activeTab === "personal-documents" && (
+                <PersonalDocumentsSection
+                  onAdd={(kind) => setDocumentForm({ kind })}
+                  onEdit={(document) => setDocumentForm({ initial: document })}
+                />
+              )}
+              {activeTab !== "personal-documents" && activeBucket &&
                 renderRows({
                   tList: activeBucket.tasks,
                   dList: activeBucket.dates,
@@ -825,24 +906,37 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
         </div>
       )}
 
-      {/* پنجرهٔ واحد الگوهای آماده */}
-      <Modal open={!!picker} onClose={() => setPicker(null)} title={`✨ الگوهای آمادهٔ ${area.label}`}>
+      {/* پنجرهٔ افزودن مورد */}
+      <Modal open={!!picker} onClose={() => setPicker(null)} title={`افزودن مورد به ${area.label}`}>
         {picker && (
           <TemplatePicker
             key={`${picker.templateId}:${picker.vehicleId ?? ""}`}
             area={area}
             initialTemplateId={picker.templateId}
             preferredVehicleId={picker.vehicleId}
+            onManual={picker.templateId === "finance-cards" ? undefined : () => openManual(picker.templateId, picker.vehicleId)}
             onClose={() => setPicker(null)}
           />
         )}
       </Modal>
 
-      {/* پنجرهٔ ثبت سریع مورد جدید برای هر تب */}
+      {/* پنجرهٔ ثبت/ویرایش سند شخصی */}
+      <Modal open={!!documentForm} onClose={() => setDocumentForm(null)} title={documentForm?.initial ? "ویرایش سند" : "ثبت سند"}>
+        {documentForm && (
+          <PersonalDocumentForm
+            key={documentForm.initial?.id ?? documentForm.kind ?? "new"}
+            initial={documentForm.initial}
+            initialKind={documentForm.kind}
+            onClose={() => setDocumentForm(null)}
+          />
+        )}
+      </Modal>
+
+      {/* پنجرهٔ ثبت دستی مورد برای تب‌های عمومی */}
       <Modal
         open={!!quickAdd}
         onClose={() => setQuickAdd(null)}
-        title={`مورد جدید${activeTemplate ? ` · ${activeTemplate.shortLabel ?? activeTemplate.title}` : ` در ${area.label}`}`}
+        title={`ثبت دستی مورد${activeTemplate ? ` · ${activeTemplate.shortLabel ?? activeTemplate.title}` : ` در ${area.label}`}`}
       >
         {quickAdd && (
           <QuickAddForm
@@ -855,9 +949,24 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
         )}
       </Modal>
 
-      {/* پنجرهٔ ثبت سریع کارت بانکی جدید */}
-      <Modal open={newCardOpen} onClose={() => setNewCardOpen(false)} title="ثبت کارت بانکی جدید">
-        {newCardOpen && <BankCardForm onClose={() => setNewCardOpen(false)} />}
+      {/* ثبت دستی سرویس / سند / تعمیر و سایر هزینه‌های خودرو */}
+      <Modal open={!!garageForm} onClose={() => setGarageForm(null)} title="ثبت دستی مورد">
+        {garageForm &&
+          (() => {
+            const v = data.vehicles.find((x) => x.id === garageForm.vehicleId);
+            if (garageForm.kind === "log") {
+              return (
+                <LogForm
+                  vehicle={v ?? null}
+                  prefill={{ title: "", kind: garageForm.mode ?? "repair", vehicleId: v?.id ?? "" }}
+                  onClose={() => setGarageForm(null)}
+                />
+              );
+            }
+            if (!v) return <p className="text-xs text-muted">این خودرو پیدا نشد؛ ابتدا خودرو را در گاراژ ثبت کن.</p>;
+            if (garageForm.kind === "periodic") return <PeriodicForm vehicleId={v.id} onClose={() => setGarageForm(null)} />;
+            return <DateForm vehicleId={v.id} onClose={() => setGarageForm(null)} />;
+          })()}
       </Modal>
     </div>
   );
