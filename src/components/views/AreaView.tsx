@@ -44,6 +44,9 @@ import { HomeItemsSection } from "./HomeView";
 import { BankCardsSection } from "./BankCards";
 import TemplatePicker from "./TemplatePicker";
 import { PersonalDocumentForm, PersonalDocumentsSection, type PersonalDocumentFormState } from "./PersonalDocuments";
+import { DetailsSummary, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import { G_DATES, G_EXTRA, G_MAIN, cleanDetails, getTemplateMeta, validateTemplateDetails } from "@/lib/item-fields";
+import { TaskForm } from "./Tasks";
 
 const dayDiff = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const dayLabel = (n: number) => (n === 0 ? "امروز" : n < 0 ? `${fa(-n)} روز پیش` : `${fa(n)} روز دیگر`);
@@ -135,6 +138,7 @@ function QuickAddForm({
   const [body, setBody] = useState("");
   const [photo, setPhoto] = useState<string | undefined>();
   const [validityYears, setValidityYears] = useState<number>(NEW_LICENSE_VALIDITY_YEARS);
+  const [details, setDetails] = useState<Record<string, string>>({});
 
   const kinds: { v: AreaTemplateItem["type"]; label: string }[] = [
     { v: "task", label: "کار" },
@@ -168,6 +172,8 @@ function QuickAddForm({
         const now = new Date().toISOString();
         const tag = areaTab && areaTab !== "all" ? areaTab : undefined;
         let id = "";
+        const detailsError = validateTemplateDetails(clean, details);
+        if (detailsError) return toast(detailsError);
         switch (kind) {
           case "task":
             id = addItem("tasks", { title: clean, priority, category: area.taskCategory, done: false, repeat, due, subtasks: [], areaTab: tag });
@@ -195,6 +201,10 @@ function QuickAddForm({
           case "note":
             id = addItem("notes", { title: clean || "یادداشت جدید", body, color: "default", pinned: false, updatedAt: now, areaTab: tag });
             break;
+        }
+        if (id) {
+          const cd = cleanDetails(details);
+          if (cd) (updateItem as (k: string, id: string, patch: unknown) => void)((QUICK_COLLECTION as Record<string, string>)[kind] ?? "tasks", id, { details: cd });
         }
         if (id) setSettings({ areaOverrides: { ...getState().settings.areaOverrides, [id]: area.id } });
         toast(`به «${area.label}» اضافه شد ✅`);
@@ -227,70 +237,190 @@ function QuickAddForm({
         </Field>
       </div>
 
-      {kind === "task" && (
-        <>
-          <Field label="مهلت (اختیاری)">
-            <DateInput value={due} onChange={setDue} clearable />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="اولویت">
-              <Segmented value={priority} onChange={setPriority} options={[{ v: 3, label: "فوری" }, { v: 2, label: "مهم" }, { v: 1, label: "عادی" }]} />
+      {(() => {
+        const meta = getTemplateMeta(title, kind === "date" ? defaultDateCat() : undefined);
+        if (meta.matched) {
+          const coreDateNode = (
+            <Field label={meta.coreDateLabel} hint={meta.coreDateHint}>
+              <DateInput value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
             </Field>
-            <Field label="تکرار">
-              <select className={inputCls} value={repeat} onChange={(e) => setRepeat(e.target.value as Repeat)}>
-                <option value="none">یک‌بار</option>
-                <option value="daily">روزانه</option>
-                <option value="weekly">هفتگی</option>
-                <option value="monthly">ماهانه</option>
-                <option value="yearly">سالانه</option>
-              </select>
+          );
+          const coreDueNode = (
+            <Field label={meta.coreDueLabel}>
+              <DateInput value={due} onChange={setDue} clearable />
             </Field>
-          </div>
-        </>
-      )}
+          );
+          const extras: GroupExtra[] = [];
+          if (kind === "task") {
+            if (!meta.fields.some((x) => x.bind === "coreDue")) extras.push({ key: "core:coreDue", group: G_DATES, full: true, node: coreDueNode });
+            extras.push({
+              key: "core:priority",
+              group: G_DATES,
+              node: (
+                <Field label="اولویت">
+                  <Segmented value={priority} onChange={setPriority} options={[{ v: 3, label: "فوری" }, { v: 2, label: "مهم" }, { v: 1, label: "عادی" }]} />
+                </Field>
+              ),
+            });
+            extras.push({
+              key: "core:repeat",
+              group: G_DATES,
+              node: (
+                <Field label="تکرار">
+                  <select className={inputCls} value={repeat} onChange={(e) => setRepeat(e.target.value as Repeat)}>
+                    <option value="none">یک‌بار</option>
+                    <option value="daily">روزانه</option>
+                    <option value="weekly">هفتگی</option>
+                    <option value="monthly">ماهانه</option>
+                    <option value="yearly">سالانه</option>
+                  </select>
+                </Field>
+              ),
+            });
+          } else if (kind === "date") {
+            if (!meta.fields.some((x) => x.bind === "coreDate")) extras.push({ key: "core:coreDate", group: G_DATES, full: true, node: coreDateNode });
+            if (license) {
+              extras.push({
+                key: "core:validity",
+                group: G_DATES,
+                node: (
+                  <Field label="اعتبار گواهینامه" hint="جدید: ۵ سال · قدیمی: ۱۰ سال">
+                    <select className={inputCls} value={validityYears} onChange={(e) => setValidityYears(Number(e.target.value))}>
+                      <option value={5}>۵ ساله (جدید)</option>
+                      <option value={10}>۱۰ ساله (قدیمی)</option>
+                    </select>
+                  </Field>
+                ),
+              });
+            } else if (meta.showRepeatYearly) {
+              extras.push({
+                key: "core:repeatYearly",
+                group: G_DATES,
+                full: true,
+                node: (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={repeatYearly} onChange={(e) => setRepeatYearly(e.target.checked)} />
+                    هر سال تکرار شود
+                  </label>
+                ),
+              });
+            }
+            if (meta.showPhoto) extras.push({ key: "core:photo", group: G_EXTRA, full: true, node: <PhotoField value={photo} onChange={setPhoto} /> });
+          } else if (kind === "periodic") {
+            extras.push({
+              key: "core:intervalDays",
+              group: G_DATES,
+              node: (
+                <Field label={meta.coreIntervalDaysLabel}>
+                  <NumInput value={intervalDays} onChange={setIntervalDays} suffix="روز" money={false} />
+                </Field>
+              ),
+            });
+          } else if (kind === "shop") {
+            extras.push({
+              key: "core:need",
+              group: G_MAIN,
+              full: true,
+              node: (
+                <Field label="نوع">
+                  <Segmented value={shopKind} onChange={setShopKind} options={[{ v: "need", label: "ضروری" }, { v: "wish", label: "آرزو" }]} />
+                </Field>
+              ),
+            });
+          } else if (kind === "note") {
+            extras.push({
+              key: "core:body",
+              group: G_EXTRA,
+              full: true,
+              node: (
+                <Field label="متن یادداشت">
+                  <textarea className={`${inputCls} min-h-24 resize-y`} value={body} onChange={(e) => setBody(e.target.value)} placeholder="متن یادداشت…" />
+                </Field>
+              ),
+            });
+          }
+          return (
+            <UnifiedTemplateFields
+              fields={meta.fields}
+              values={details}
+              onChange={(dk, dv) => setDetails((d) => ({ ...d, [dk]: dv }))}
+              coreSlots={{ coreDate: coreDateNode, coreDue: coreDueNode }}
+              extras={extras}
+            />
+          );
+        }
+        return (
+          <>
+            {kind === "task" && (
+              <>
+                <Field label="مهلت (اختیاری)">
+                  <DateInput value={due} onChange={setDue} clearable />
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="اولویت">
+                    <Segmented value={priority} onChange={setPriority} options={[{ v: 3, label: "فوری" }, { v: 2, label: "مهم" }, { v: 1, label: "عادی" }]} />
+                  </Field>
+                  <Field label="تکرار">
+                    <select className={inputCls} value={repeat} onChange={(e) => setRepeat(e.target.value as Repeat)}>
+                      <option value="none">یک‌بار</option>
+                      <option value="daily">روزانه</option>
+                      <option value="weekly">هفتگی</option>
+                      <option value="monthly">ماهانه</option>
+                      <option value="yearly">سالانه</option>
+                    </select>
+                  </Field>
+                </div>
+              </>
+            )}
 
-      {kind === "date" && (
-        <>
-          <Field label="تاریخ مناسبت / سررسید">
-            <DateInput value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
-          </Field>
-          {license ? (
-            <Field label="اعتبار گواهینامه" hint="جدید: ۵ سال · قدیمی: ۱۰ سال">
-              <select className={inputCls} value={validityYears} onChange={(e) => setValidityYears(Number(e.target.value))}>
-                <option value={5}>۵ ساله (جدید)</option>
-                <option value={10}>۱۰ ساله (قدیمی)</option>
-              </select>
-            </Field>
-          ) : (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={repeatYearly} onChange={(e) => setRepeatYearly(e.target.checked)} />
-              هر سال تکرار شود
-            </label>
-          )}
-          <PhotoField value={photo} onChange={setPhoto} />
-        </>
-      )}
+            {kind === "date" && (
+              <>
+                <Field label="تاریخ مناسبت / سررسید">
+                  <DateInput value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
+                </Field>
+                {license ? (
+                  <Field label="اعتبار گواهینامه" hint="جدید: ۵ سال · قدیمی: ۱۰ سال">
+                    <select className={inputCls} value={validityYears} onChange={(e) => setValidityYears(Number(e.target.value))}>
+                      <option value={5}>۵ ساله (جدید)</option>
+                      <option value={10}>۱۰ ساله (قدیمی)</option>
+                    </select>
+                  </Field>
+                ) : (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={repeatYearly} onChange={(e) => setRepeatYearly(e.target.checked)} />
+                    هر سال تکرار شود
+                  </label>
+                )}
+                <PhotoField value={photo} onChange={setPhoto} />
+              </>
+            )}
 
-      {kind === "periodic" && (
-        <Field label="هر چند روز یک‌بار؟">
-          <NumInput value={intervalDays} onChange={setIntervalDays} suffix="روز" money={false} />
-        </Field>
-      )}
+            {kind === "periodic" && (
+              <Field label="هر چند روز یک‌بار؟">
+                <NumInput value={intervalDays} onChange={setIntervalDays} suffix="روز" money={false} />
+              </Field>
+            )}
 
-      {kind === "shop" && (
-        <Field label="نوع">
-          <Segmented value={shopKind} onChange={setShopKind} options={[{ v: "need", label: "ضروری" }, { v: "wish", label: "آرزو" }]} />
-        </Field>
-      )}
+            {kind === "shop" && (
+              <Field label="نوع">
+                <Segmented value={shopKind} onChange={setShopKind} options={[{ v: "need", label: "ضروری" }, { v: "wish", label: "آرزو" }]} />
+              </Field>
+            )}
 
-      {kind === "note" && (
-        <Field label="متن یادداشت">
-          <textarea className={`${inputCls} min-h-24 resize-y`} value={body} onChange={(e) => setBody(e.target.value)} placeholder="متن یادداشت…" />
-        </Field>
-      )}
+            {kind === "note" && (
+              <Field label="متن یادداشت">
+                <textarea className={`${inputCls} min-h-24 resize-y`} value={body} onChange={(e) => setBody(e.target.value)} placeholder="متن یادداشت…" />
+              </Field>
+            )}
+          </>
+        );
+      })()}
     </Form>
   );
 }
+
+/* نگاشت نوع مورد فرم سریع به کالکشن ذخیرهٔ جزئیات اختصاصی */
+const QUICK_COLLECTION = { task: "tasks", date: "dates", periodic: "periodic", habit: "habits", shop: "shop", note: "notes" } as const;
 
 /* نوع پیش‌فرض برای دکمهٔ «+ مورد جدید» روی هر تب الگو */
 function defaultKindOfTemplate(tpl?: AreaTemplate): AreaTemplateItem["type"] {
@@ -311,6 +441,12 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   /* ثبت دستیِ موارد وابسته به خودرو (سرویس، سند، تعمیر) با همان فرم‌های اختصاصی */
   const [garageForm, setGarageForm] = useState<{ kind: "log" | "periodic" | "date"; vehicleId: string; mode?: "repair" | "other" } | null>(null);
   const [documentForm, setDocumentForm] = useState<PersonalDocumentFormState | null>(null);
+  const [editEntity, setEditEntity] = useState<
+    | { kind: "task"; item: Task }
+    | { kind: "date"; item: ImportantDate }
+    | { kind: "periodic"; item: Periodic }
+    | null
+  >(null);
 
   // اگر از صفحهٔ توسعه‌دهنده با intent وارد شود، پنجرهٔ افزودن فوراً باز می‌شود
   useEffect(() => {
@@ -527,8 +663,10 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     {t.due ? `تا ${formatJalali(t.due)}` : "بدون مهلت"}
                     {t.cardId ? " • خودکار (کارت بانکی)" : ""}
                   </div>
+                  <DetailsSummary title={t.title} details={t.details} max={2} />
                 </div>
                 <MoveSelect value={area.id} onMove={(to) => moveItem(t.id, to)} />
+                <IconBtn name="edit" label={`ویرایش ${t.title}`} onClick={() => setEditEntity({ kind: "task", item: t })} />
                 <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این کار حذف شود؟") && removeItem("tasks", t.id)} />
               </div>
             ))}
@@ -554,8 +692,10 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                       {yearly ? " • سالانه" : license ? ` • اعتبار ${fa(validity)} ساله` : ""}
                       {d.cardId ? " • خودکار" : ""}
                     </div>
+                    <DetailsSummary title={d.title} details={d.details} max={2} />
                   </div>
                   <MoveSelect value={area.id} onMove={(to) => moveItem(d.id, to)} />
+                  <IconBtn name="edit" label={`ویرایش ${d.title}`} onClick={() => setEditEntity({ kind: "date", item: d })} />
                   <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("dates", d.id)} />
                 </div>
               );
@@ -577,6 +717,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     <div className={`text-[11px] ${left !== null && left < 0 ? "text-red-500" : "text-muted"}`}>
                       {next ? `سررسید: ${formatJalali(next)} (${dayLabel(left ?? 0)})` : "هنوز ثبت نشده"}
                     </div>
+                    <DetailsSummary title={p.title} details={p.details} max={2} />
                   </div>
                   <Btn
                     v="soft"
@@ -589,6 +730,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     ثبت امروز
                   </Btn>
                   <MoveSelect value={area.id} onMove={(to) => moveItem(p.id, to)} />
+                  <IconBtn name="edit" label={`ویرایش ${p.title}`} onClick={() => setEditEntity({ kind: "periodic", item: p })} />
                   <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("periodic", p.id)} />
                 </div>
               );
@@ -945,6 +1087,33 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
             areaTab={quickAdd.tabId}
             defaultKind={quickAdd.kind}
             onClose={() => setQuickAdd(null)}
+          />
+        )}
+      </Modal>
+
+      {/* ویرایش یکپارچهٔ کار / یادآور / مورد دوره‌ای از داخل صفحهٔ بخش */}
+      <Modal
+        open={!!editEntity}
+        onClose={() => setEditEntity(null)}
+        title={editEntity ? `ویرایش: ${editEntity.item.title}` : ""}
+      >
+        {editEntity?.kind === "task" && (
+          <TaskForm key={editEntity.item.id} initial={editEntity.item} onClose={() => setEditEntity(null)} />
+        )}
+        {editEntity?.kind === "date" && (
+          <DateForm
+            key={editEntity.item.id}
+            initial={editEntity.item}
+            vehicleId={editEntity.item.vehicleId}
+            onClose={() => setEditEntity(null)}
+          />
+        )}
+        {editEntity?.kind === "periodic" && (
+          <PeriodicForm
+            key={editEntity.item.id}
+            initial={editEntity.item}
+            vehicleId={editEntity.item.vehicleId ?? null}
+            onClose={() => setEditEntity(null)}
           />
         )}
       </Modal>

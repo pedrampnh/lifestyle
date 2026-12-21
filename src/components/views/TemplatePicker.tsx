@@ -7,6 +7,28 @@ import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
 import { Badge, Btn, DateInput, Field, Icon, NumInput, PhotoField, Segmented, inputCls, money, toast } from "../ui";
 import { BankCardForm } from "./BankCards";
+import { UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import {
+  G_DATES,
+  G_EXTRA,
+  G_MAIN,
+  G_MONEY,
+  cleanDetails,
+  getTemplateMeta,
+  validateTemplateDetails,
+  type ItemDetails,
+} from "@/lib/item-fields";
+
+/** نگاشت نوع آیتم الگو به کالکشن ذخیرهٔ آن برای ثبت فیلدهای اختصاصی */
+const DETAILS_COLLECTION = {
+  task: "tasks",
+  date: "dates",
+  periodic: "periodic",
+  habit: "habits",
+  shop: "shop",
+  note: "notes",
+  repair: "logs",
+} as const;
 
 /* پنجرهٔ واحد افزودن مورد
  * - همهٔ الگوهای یک بخش از همین‌جا در دسترس‌اند (چیپ‌های بالای پنجره)
@@ -66,6 +88,8 @@ type Override = {
   km?: number;
   cost?: number;
   place?: string;
+  /* فیلدهای اختصاصی همان الگو (در details موجودیت ذخیره می‌شود) */
+  details?: ItemDetails;
 };
 
 const itemKey = (tabId: string, it: AreaTemplateItem) => `${tabId}|${it.type}:${it.title}`;
@@ -234,6 +258,12 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
     let skippedForVehicle = 0;
     for (const { it, tab } of chosen) {
       const o = ovOf(itemKey(tab.id, it));
+      const pickedTitle = (o.title ?? it.title).trim() || it.title;
+      const detailsError = validateTemplateDetails(pickedTitle, o.details);
+      if (detailsError) return toast(`«${pickedTitle}»: ${detailsError}`);
+    }
+    for (const { it, tab } of chosen) {
+      const o = ovOf(itemKey(tab.id, it));
       const title = (o.title ?? it.title).trim() || it.title;
       let id = "";
       switch (it.type) {
@@ -257,7 +287,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             photo: o.photo,
             repeatYearly: isLicenseTitle(title) ? false : o.repeatYearly ?? !!it.repeatYearly,
             validityYears: isLicenseTitle(title) ? o.validityYears ?? it.validityYears ?? NEW_LICENSE_VALIDITY_YEARS : undefined,
-            amount: o.amount ?? it.amount,
+            amount: getTemplateMeta(title, it.category).showAmount ? o.amount ?? it.amount : undefined,
             vehicleId: vehicle ? vehicle.id : undefined,
             areaTab: tab.id,
           });
@@ -333,7 +363,11 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
           break;
         }
       }
-      if (id) map[id] = area.id;
+      if (id) {
+        const cd = cleanDetails(o.details);
+        if (cd) (updateItem as (k: string, id: string, patch: unknown) => void)(DETAILS_COLLECTION[it.type], id, { details: cd });
+        map[id] = area.id;
+      }
     }
     const added = Object.keys(map).length;
     if (added) setSettings({ areaOverrides: { ...getState().settings.areaOverrides, ...map } });
@@ -522,7 +556,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
               {isOpen && (
                 <div className="space-y-3 border-t border-line/70 px-3 py-3 anim-fade">
                   <ItemEditor it={it} o={o} onPatch={(p) => patch(key, p)} isGarage={isGarage} vehicleOdometer={vehicle?.odometer} />
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 pt-1">
                     {tuned ? (
                       <button type="button" onClick={() => setOverrides((prev) => { const n = { ...prev }; delete n[key]; return n; })} className="text-[11px] text-muted hover:text-red-500">
                         بازگشت به پیش‌فرض
@@ -558,103 +592,95 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   );
 }
 
-/* ویرایشگر جزئیات هر مورد پیش از افزودن؛ همان فیلدهای فرم اصلی هر بخش، به‌صورت خلاصه */
+/* ویرایشگر یکپارچهٔ هر الگو پیش از افزودن: تمام فیلدها مستقیماً زیر ۴ گروه منطقی بدون باکس یا عنوان اضافه */
 function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTemplateItem; o: Override; onPatch: (p: Override) => void; isGarage: boolean; vehicleOdometer?: number }) {
   const today = todayISO();
+  const effectiveTitle = o.title?.trim() || it.title;
+  const meta = getTemplateMeta(effectiveTitle, it.type === "date" ? it.category : undefined);
+  const setDetail = (dk: string, dv: string) => onPatch({ details: { ...(o.details ?? {}), [dk]: dv } });
   const titleField = (
     <Field label="عنوان">
       <input className={inputCls} value={o.title ?? it.title} onChange={(e) => onPatch({ title: e.target.value })} />
     </Field>
   );
+
+  const renderUnified = (
+    header: React.ReactNode,
+    coreSlots: Partial<Record<import("@/lib/item-fields").CoreBind, React.ReactNode>>,
+    extras: GroupExtra[],
+  ) => (
+    <div className="space-y-3">
+      {header}
+      <UnifiedTemplateFields
+        fields={meta.fields}
+        values={o.details}
+        onChange={setDetail}
+        coreSlots={coreSlots}
+        extras={extras}
+      />
+    </div>
+  );
+
   switch (it.type) {
     case "date": {
-      const license = isLicenseTitle(o.title ?? it.title);
+      const license = isLicenseTitle(effectiveTitle);
       const validity = o.validityYears ?? it.validityYears ?? NEW_LICENSE_VALIDITY_YEARS;
-      return (
-        <>
-          {titleField}
-          <PhotoField value={o.photo} onChange={(photo) => onPatch({ photo })} />
-          <Field label="تاریخ مناسبت / سررسید">
-            <DateInput value={o.date ?? today} onChange={(d) => onPatch({ date: d ?? today })} />
-          </Field>
-          <div className="grid grid-cols-2 items-end gap-3">
-            {license ? (
-              <Field label="اعتبار گواهینامه" hint="جدید: ۵ سال · قدیمی: ۱۰ سال">
-                <select className={inputCls} value={validity} onChange={(e) => onPatch({ validityYears: Number(e.target.value) })}>
-                  <option value={5}>۵ ساله (جدید)</option>
-                  <option value={10}>۱۰ ساله (قدیمی)</option>
-                </select>
-              </Field>
-            ) : (
-              <label className="flex items-center gap-2 pb-2 text-sm">
-                <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={o.repeatYearly ?? !!it.repeatYearly} onChange={(e) => onPatch({ repeatYearly: e.target.checked })} />
-                هر سال تکرار شود
-              </label>
-            )}
-            <Field label="مبلغ (اختیاری)">
-              <NumInput value={o.amount ?? it.amount} onChange={(n) => onPatch({ amount: n })} suffix="تومان" />
-            </Field>
-          </div>
-        </>
+      const coreDateNode = (
+        <Field label={meta.coreDateLabel} hint={meta.coreDateHint}>
+          <DateInput value={o.date ?? today} onChange={(d) => onPatch({ date: d ?? today })} />
+        </Field>
       );
+      const coreAmountNode = meta.showAmount ? (
+        <Field label={meta.coreAmountLabel}>
+          <NumInput value={o.amount ?? it.amount} onChange={(n) => onPatch({ amount: n })} suffix="تومان" />
+        </Field>
+      ) : undefined;
+      const extras: GroupExtra[] = [];
+      if (!meta.fields.some((f) => f.bind === "coreDate")) {
+        extras.push({ key: "core:coreDate", group: G_DATES, full: true, node: coreDateNode });
+      }
+      if (license) {
+        extras.push({
+          key: "core:validity",
+          group: G_DATES,
+          node: (
+            <Field label="اعتبار گواهینامه" hint="جدید: ۵ سال · قدیمی: ۱۰ سال">
+              <select className={inputCls} value={validity} onChange={(e) => onPatch({ validityYears: Number(e.target.value) })}>
+                <option value={5}>۵ ساله (جدید)</option>
+                <option value={10}>۱۰ ساله (قدیمی)</option>
+              </select>
+            </Field>
+          ),
+        });
+      } else if (meta.showRepeatYearly) {
+        extras.push({
+          key: "core:repeatYearly",
+          group: G_DATES,
+          full: true,
+          node: (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={o.repeatYearly ?? !!it.repeatYearly} onChange={(e) => onPatch({ repeatYearly: e.target.checked })} />
+              هر سال تکرار شود
+            </label>
+          ),
+        });
+      }
+      if (meta.showAmount && coreAmountNode && !meta.fields.some((f) => f.bind === "coreAmount")) {
+        extras.push({ key: "core:coreAmount", group: G_MONEY, node: coreAmountNode });
+      }
+      if (meta.showPhoto) {
+        extras.push({
+          key: "core:photo",
+          group: G_EXTRA,
+          full: true,
+          node: <PhotoField value={o.photo} onChange={(photo) => onPatch({ photo })} />,
+        });
+      }
+      return renderUnified(titleField, { coreDate: coreDateNode, coreAmount: coreAmountNode }, extras);
     }
     case "periodic": {
       const showKm = isGarage || it.intervalKm !== undefined;
-      return (
-        <>
-          <div className="grid grid-cols-[64px_1fr] gap-3">
-            <Field label="نماد">
-              <input className={`${inputCls} text-center text-lg`} value={o.emoji ?? it.emoji} maxLength={4} onChange={(e) => onPatch({ emoji: e.target.value })} />
-            </Field>
-            {titleField}
-          </div>
-          <div className={`grid gap-3 ${showKm ? "grid-cols-2" : ""}`}>
-            <Field label="هر چند روز؟">
-              <NumInput value={o.intervalDays ?? it.intervalDays} onChange={(n) => onPatch({ intervalDays: n })} suffix="روز" money={false} />
-            </Field>
-            {showKm && (
-              <Field label="هر چند کیلومتر؟">
-                <NumInput value={o.intervalKm ?? it.intervalKm} onChange={(n) => onPatch({ intervalKm: n })} suffix="km" />
-              </Field>
-            )}
-          </div>
-          <Field label="آخرین بار انجام شده">
-            <DateInput value={o.lastDate ?? today} onChange={(d) => onPatch({ lastDate: d ?? today })} />
-          </Field>
-          {isGarage && (
-            <Field label="کارکرد در آخرین سرویس" hint={vehicleOdometer !== undefined ? `کارکرد فعلی خودرو: ${money(vehicleOdometer)} km` : undefined}>
-              <NumInput value={o.lastKm ?? vehicleOdometer} onChange={(n) => onPatch({ lastKm: n })} suffix="km" />
-            </Field>
-          )}
-        </>
-      );
-    }
-    case "task":
-      return (
-        <>
-          {titleField}
-          <Field label="مهلت انجام (اختیاری)">
-            <DateInput value={o.due} onChange={(d) => onPatch({ due: d })} clearable />
-          </Field>
-          <Field label="اولویت">
-            <Segmented value={o.priority ?? it.priority ?? 2} onChange={(v) => onPatch({ priority: v })} options={PRIORITY_OPTS} />
-          </Field>
-          <Field label="تکرار">
-            <div className="flex flex-wrap gap-1.5">
-              {REPEATS.map((r) => {
-                const cur = o.repeat ?? it.repeat ?? "none";
-                return (
-                  <button key={r.v} type="button" onClick={() => onPatch({ repeat: r.v })} className={`rounded-full border px-3 py-1 text-xs ${cur === r.v ? "border-brand bg-brand-soft text-brand" : "border-line"}`}>
-                    {r.label}
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
-        </>
-      );
-    case "habit":
-      return (
+      const header = (
         <div className="grid grid-cols-[64px_1fr] gap-3">
           <Field label="نماد">
             <input className={`${inputCls} text-center text-lg`} value={o.emoji ?? it.emoji} maxLength={4} onChange={(e) => onPatch({ emoji: e.target.value })} />
@@ -662,58 +688,201 @@ function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTem
           {titleField}
         </div>
       );
-    case "shop":
-      return (
-        <>
+      const extras: GroupExtra[] = [
+        {
+          key: "core:intervalDays",
+          group: G_DATES,
+          node: (
+            <Field label={meta.coreIntervalDaysLabel}>
+              <NumInput value={o.intervalDays ?? it.intervalDays} onChange={(n) => onPatch({ intervalDays: n })} suffix="روز" money={false} />
+            </Field>
+          ),
+        },
+        ...(showKm
+          ? [
+              {
+                key: "core:intervalKm",
+                group: G_DATES,
+                node: (
+                  <Field label="هر چند کیلومتر؟">
+                    <NumInput value={o.intervalKm ?? it.intervalKm} onChange={(n) => onPatch({ intervalKm: n })} suffix="km" />
+                  </Field>
+                ),
+              },
+            ]
+          : []),
+        {
+          key: "core:lastDate",
+          group: G_DATES,
+          full: !isGarage,
+          node: (
+            <Field label={meta.coreLastDateLabel}>
+              <DateInput value={o.lastDate ?? today} onChange={(d) => onPatch({ lastDate: d ?? today })} />
+            </Field>
+          ),
+        },
+        ...(isGarage
+          ? [
+              {
+                key: "core:lastKm",
+                group: G_DATES,
+                node: (
+                  <Field label="کارکرد در آخرین سرویس" hint={vehicleOdometer !== undefined ? `کارکرد فعلی خودرو: ${money(vehicleOdometer)} km` : undefined}>
+                    <NumInput value={o.lastKm ?? vehicleOdometer} onChange={(n) => onPatch({ lastKm: n })} suffix="km" />
+                  </Field>
+                ),
+              },
+            ]
+          : []),
+      ];
+      return renderUnified(header, {}, extras);
+    }
+    case "task": {
+      const coreDueNode = (
+        <Field label={meta.coreDueLabel}>
+          <DateInput value={o.due} onChange={(d) => onPatch({ due: d })} clearable />
+        </Field>
+      );
+      const extras: GroupExtra[] = [
+        ...(!meta.fields.some((f) => f.bind === "coreDue") ? [{ key: "core:coreDue", group: G_DATES, full: true, node: coreDueNode }] : []),
+        {
+          key: "core:priority",
+          group: G_DATES,
+          full: true,
+          node: (
+            <Field label="اولویت">
+              <Segmented value={o.priority ?? it.priority ?? 2} onChange={(v) => onPatch({ priority: v })} options={PRIORITY_OPTS} />
+            </Field>
+          ),
+        },
+        {
+          key: "core:repeat",
+          group: G_DATES,
+          full: true,
+          node: (
+            <Field label="تکرار">
+              <div className="flex flex-wrap gap-1.5">
+                {REPEATS.map((r) => {
+                  const cur = o.repeat ?? it.repeat ?? "none";
+                  return (
+                    <button key={r.v} type="button" onClick={() => onPatch({ repeat: r.v })} className={`rounded-full border px-3 py-1 text-xs ${cur === r.v ? "border-brand bg-brand-soft text-brand" : "border-line"}`}>
+                      {r.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          ),
+        },
+      ];
+      return renderUnified(titleField, { coreDue: coreDueNode }, extras);
+    }
+    case "habit": {
+      const header = (
+        <div className="grid grid-cols-[64px_1fr] gap-3">
+          <Field label="نماد">
+            <input className={`${inputCls} text-center text-lg`} value={o.emoji ?? it.emoji} maxLength={4} onChange={(e) => onPatch({ emoji: e.target.value })} />
+          </Field>
           {titleField}
-          <div className="grid grid-cols-2 gap-3">
+        </div>
+      );
+      return renderUnified(header, {}, []);
+    }
+    case "shop": {
+      const priceField = meta.fields.find((f) => f.bind === "corePrice");
+      const corePriceNode = (
+        <Field label={priceField?.label ?? "قیمت تقریبی (اختیاری)"}>
+          <NumInput value={o.price} onChange={(n) => onPatch({ price: n })} suffix="تومان" />
+        </Field>
+      );
+      const extras: GroupExtra[] = [
+        {
+          key: "core:need",
+          group: G_MAIN,
+          full: true,
+          node: (
+            <Field label="نوع">
+              <Segmented value={(o.need ?? !!it.need) ? "need" : "wish"} onChange={(v) => onPatch({ need: v === "need" })} options={[{ v: "need", label: "ضروری" }, { v: "wish", label: "آرزو" }]} />
+            </Field>
+          ),
+        },
+        ...(!priceField ? [{ key: "core:corePrice", group: G_MONEY, node: corePriceNode }] : []),
+        {
+          key: "core:qty",
+          group: G_MONEY,
+          node: (
             <Field label="تعداد">
               <NumInput value={o.qty ?? 1} onChange={(n) => onPatch({ qty: n })} money={false} />
             </Field>
-            <Field label="قیمت تقریبی (اختیاری)">
-              <NumInput value={o.price} onChange={(n) => onPatch({ price: n })} suffix="تومان" />
+          ),
+        },
+      ];
+      return renderUnified(titleField, { corePrice: corePriceNode }, extras);
+    }
+    case "note": {
+      const extras: GroupExtra[] = [
+        {
+          key: "core:body",
+          group: G_EXTRA,
+          full: true,
+          node: (
+            <Field label="متن یادداشت">
+              <textarea className={`${inputCls} min-h-24 resize-y`} value={o.body ?? it.body} onChange={(e) => onPatch({ body: e.target.value })} />
             </Field>
-          </div>
-          <Field label="نوع">
-            <Segmented value={(o.need ?? !!it.need) ? "need" : "wish"} onChange={(v) => onPatch({ need: v === "need" })} options={[{ v: "need", label: "ضروری" }, { v: "wish", label: "آرزو" }]} />
+          ),
+        },
+      ];
+      return renderUnified(titleField, {}, extras);
+    }
+    case "repair": {
+      const header = (
+        <div className="grid grid-cols-[64px_1fr] gap-3">
+          <Field label="نماد">
+            <input className={`${inputCls} text-center text-lg`} value={o.emoji ?? it.emoji} maxLength={4} onChange={(e) => onPatch({ emoji: e.target.value })} />
           </Field>
-        </>
-      );
-    case "note":
-      return (
-        <>
           {titleField}
-          <Field label="متن یادداشت">
-            <textarea className={`${inputCls} min-h-24 resize-y`} value={o.body ?? it.body} onChange={(e) => onPatch({ body: e.target.value })} />
-          </Field>
-        </>
+        </div>
       );
-    case "repair":
-      return (
-        <>
-          <div className="grid grid-cols-[64px_1fr] gap-3">
-            <Field label="نماد">
-              <input className={`${inputCls} text-center text-lg`} value={o.emoji ?? it.emoji} maxLength={4} onChange={(e) => onPatch({ emoji: e.target.value })} />
-            </Field>
-            {titleField}
-          </div>
-          <Field label="تاریخ">
-            <DateInput value={o.date ?? today} onChange={(d) => onPatch({ date: d ?? today })} />
-          </Field>
-          <div className={`grid gap-3 ${vehicleOdometer !== undefined ? "grid-cols-2" : ""}`}>
-            {vehicleOdometer !== undefined && (
-              <Field label="کارکرد" hint={`کارکرد فعلی: ${money(vehicleOdometer)} km`}>
-                <NumInput value={o.km ?? vehicleOdometer} onChange={(n) => onPatch({ km: n })} suffix="km" />
-              </Field>
-            )}
-            <Field label="هزینه (اختیاری)">
-              <NumInput value={o.cost} onChange={(n) => onPatch({ cost: n })} suffix="تومان" />
-            </Field>
-          </div>
-          <Field label="محل / تعمیرکار">
-            <input className={inputCls} value={o.place ?? ""} onChange={(e) => onPatch({ place: e.target.value })} />
-          </Field>
-        </>
+      const corePlaceNode = meta.showPlace ? (
+        <Field label={meta.corePlaceLabel}>
+          <input className={inputCls} value={o.place ?? ""} onChange={(e) => onPatch({ place: e.target.value })} />
+        </Field>
+      ) : undefined;
+      const coreCostNode = (
+        <Field label={meta.coreCostLabel}>
+          <NumInput value={o.cost} onChange={(n) => onPatch({ cost: n })} suffix="تومان" />
+        </Field>
       );
+      const extras: GroupExtra[] = [
+        ...(vehicleOdometer !== undefined
+          ? [
+              {
+                key: "core:km",
+                group: G_MAIN,
+                node: (
+                  <Field label="کارکرد" hint={`کارکرد فعلی: ${money(vehicleOdometer)} km`}>
+                    <NumInput value={o.km ?? vehicleOdometer} onChange={(n) => onPatch({ km: n })} suffix="km" />
+                  </Field>
+                ),
+              },
+            ]
+          : []),
+        {
+          key: "core:date",
+          group: G_DATES,
+          full: true,
+          node: (
+            <Field label="تاریخ انجام">
+              <DateInput value={o.date ?? today} onChange={(d) => onPatch({ date: d ?? today })} />
+            </Field>
+          ),
+        },
+        ...(!meta.fields.some((f) => f.bind === "coreCost") ? [{ key: "core:coreCost", group: G_MONEY, node: coreCostNode }] : []),
+        ...(meta.showPlace && corePlaceNode && !meta.fields.some((f) => f.bind === "corePlace")
+          ? [{ key: "core:corePlace", group: G_EXTRA, node: corePlaceNode }]
+          : []),
+      ];
+      return renderUnified(header, { corePlace: corePlaceNode, coreCost: coreCostNode }, extras);
+    }
   }
 }

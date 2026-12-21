@@ -3,54 +3,168 @@ import { useMemo, useState } from "react";
 import { addItem, buyItem, removeItem, updateItem, useData, type Priority, type ShopItem } from "@/lib/store";
 import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, Empty, Fab, Field, Form, Icon, Modal, NumInput, PageHeader, PRIORITY, Segmented, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
+import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import {
+  G_EXTRA,
+  G_MAIN,
+  G_MONEY,
+  cleanDetails,
+  extraLegacyToMap,
+  getTemplateMeta,
+  hydrateTemplateData,
+  validateTemplateDetails,
+} from "@/lib/item-fields";
 
 function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need" | "wish"; onClose: () => void }) {
+  const hydrated = useMemo(
+    () => hydrateTemplateData(initial?.title, initial?.details, { price: initial?.price, store: initial?.store }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const [f, setF] = useState({
     title: initial?.title ?? "",
-    price: initial?.price,
+    price: initial?.price ?? hydrated.corePatch.price,
     qty: initial?.qty ?? 1,
     priority: (initial?.priority ?? 1) as Priority,
-    store: initial?.store ?? "",
+    store: initial?.store ?? hydrated.corePatch.store ?? "",
     link: initial?.link ?? "",
     notes: initial?.notes ?? "",
     kind: initial?.kind ?? kind,
   });
+  const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
+  const meta = getTemplateMeta(f.title);
+  const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
-  return (
-    <Form
-      onSubmit={() => {
-        if (!f.title.trim()) return;
-        const data = { ...f, title: f.title.trim(), qty: f.qty || 1 };
-        if (initial) {
-          updateItem("shop", initial.id, data);
-          if (initial.txnId) {
-            if (f.price) {
-              updateItem("txns", initial.txnId, { amount: f.price * (f.qty || 1), date: todayISO(), note: f.title.trim() });
-            } else {
-              removeItem("txns", initial.txnId);
-              updateItem("shop", initial.id, { txnId: undefined });
-            }
-          }
-        } else addItem("shop", { ...data, bought: false });
-        toast("ذخیره شد");
-        onClose();
-      }}
-      extra={
-        initial && (
-          <Btn
-            v="danger"
-            onClick={() => {
-              if (confirmDelete()) {
-                removeItem("shop", initial.id);
-                onClose();
-              }
-            }}
-          >
-            حذف
-          </Btn>
-        )
+  const save = () => {
+    if (!f.title.trim()) return;
+    const detailsError = validateTemplateDetails(f.title, details);
+    if (detailsError) return toast(detailsError);
+    const data = { ...f, title: f.title.trim(), qty: f.qty || 1, details: cleanDetails(details, preservedUnknown) };
+    if (initial) {
+      updateItem("shop", initial.id, data);
+      if (initial.txnId) {
+        if (f.price) {
+          updateItem("txns", initial.txnId, { amount: f.price * (f.qty || 1), date: todayISO(), note: f.title.trim() });
+        } else {
+          removeItem("txns", initial.txnId);
+          updateItem("shop", initial.id, { txnId: undefined });
+        }
       }
+    } else addItem("shop", { ...data, bought: false });
+    toast("ذخیره شد");
+    onClose();
+  };
+  const extraBtn = initial && (
+    <Btn
+      v="danger"
+      onClick={() => {
+        if (confirmDelete()) {
+          removeItem("shop", initial.id);
+          onClose();
+        }
+      }}
     >
+      حذف
+    </Btn>
+  );
+
+  if (meta.matched) {
+    const priceField = meta.fields.find((x) => x.bind === "corePrice");
+    const storeField = meta.fields.find((x) => x.bind === "coreStore");
+    const corePriceNode = (
+      <Field label={priceField?.label ?? "قیمت تقریبی (هر عدد)"}>
+        <NumInput value={f.price} onChange={(n) => set("price", n)} suffix="تومان" />
+      </Field>
+    );
+    const coreStoreNode = (
+      <Field label={storeField?.label ?? "فروشگاه / محل خرید"}>
+        <input className={inputCls} value={f.store} onChange={(e) => set("store", e.target.value)} />
+      </Field>
+    );
+    const extras: GroupExtra[] = [
+      {
+        key: "core:kind",
+        group: G_MAIN,
+        full: true,
+        node: (
+          <Segmented
+            value={f.kind}
+            onChange={(v) => set("kind", v)}
+            options={[
+              { v: "need", label: "🛒 لیست خرید" },
+              { v: "wish", label: "✨ آرزوها" },
+            ]}
+          />
+        ),
+      },
+      ...(!priceField ? [{ key: "core:corePrice", group: G_MONEY, node: corePriceNode }] : []),
+      {
+        key: "core:qty",
+        group: G_MONEY,
+        node: (
+          <Field label="تعداد">
+            <NumInput value={f.qty} onChange={(n) => set("qty", n ?? 1)} money={false} />
+          </Field>
+        ),
+      },
+      {
+        key: "core:priority",
+        group: G_EXTRA,
+        full: true,
+        node: (
+          <Field label="اولویت">
+            <Segmented<Priority>
+              value={f.priority}
+              onChange={(v) => set("priority", v)}
+              options={[
+                { v: 1, label: "کم‌اهمیت" },
+                { v: 2, label: "مهم" },
+                { v: 3, label: "ضروری" },
+              ]}
+            />
+          </Field>
+        ),
+      },
+      ...(!storeField ? [{ key: "core:coreStore", group: G_EXTRA, node: coreStoreNode }] : []),
+      {
+        key: "core:link",
+        group: G_EXTRA,
+        node: (
+          <Field label="لینک">
+            <input className={inputCls} dir="ltr" value={f.link} onChange={(e) => set("link", e.target.value)} placeholder="https://" />
+          </Field>
+        ),
+      },
+      {
+        key: "core:notes",
+        group: G_EXTRA,
+        full: true,
+        node: (
+          <Field label="یادداشت">
+            <textarea rows={2} className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="مدل، رنگ، سایز…" />
+          </Field>
+        ),
+      },
+    ];
+    return (
+      <Form onSubmit={save} extra={extraBtn}>
+        <Field label="عنوان">
+          <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+        </Field>
+        <UnifiedTemplateFields
+          fields={meta.fields}
+          values={details}
+          onChange={(k, v) => setDetails((d) => ({ ...d, [k]: v }))}
+          coreSlots={{ corePrice: corePriceNode, coreStore: coreStoreNode }}
+          extras={extras}
+        />
+        <LegacyExtraFields entries={hydrated.extraLegacy} />
+      </Form>
+    );
+  }
+
+  return (
+    <Form onSubmit={save} extra={extraBtn}>
       <Segmented
         value={f.kind}
         onChange={(v) => set("kind", v)}
@@ -92,6 +206,7 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
       <Field label="توضیحات (مدل، رنگ، سایز…)">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
+      <LegacyExtraFields entries={hydrated.extraLegacy} />
     </Form>
   );
 }
@@ -186,6 +301,7 @@ export default function Shop() {
                   {s.store && `${s.store} · `}
                   {s.bought ? `خرید: ${formatJalali(s.boughtAt)}` : s.notes}
                 </div>
+                <DetailsSummary title={s.title} details={s.details} max={2} />
               </div>
               <div className="text-left">
                 {s.price ? <div className="text-sm font-bold">{money(s.price * s.qty)}</div> : <div className="text-xs text-muted">—</div>}

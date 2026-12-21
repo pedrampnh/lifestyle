@@ -4,6 +4,7 @@ import { addDays, addJalaliMonths, jalaliMonthLength, jalaliToISO, todayISO } fr
 import { DEFAULT_AREA_ORDER, DEFAULT_BOTTOM_NAV, DEFAULT_HOME_SHORTCUTS, sanitizeAreaOrder, sanitizeBottomNav, sanitizeHomeCards, sanitizeHomeShortcuts, type HomeCardId } from "./config";
 import { isLicenseTitle, LEGACY_LICENSE_VALIDITY_YEARS } from "./date-rules";
 import { getPersonalDocumentType, type PersonalDocument, type PersonalDocumentKind } from "./personal-documents";
+import type { ItemDetails } from "./item-fields";
 export type { HomeCardId } from "./config";
 
 export type Priority = 1 | 2 | 3;
@@ -26,6 +27,8 @@ export type Task = {
   cardId?: string | null;
   /** تب/الگوی مرتبط در صفحهٔ بخش زندگی (برای دسته‌بندی یکپارچه) */
   areaTab?: string;
+  /** مقادیر فیلدهای اختصاصی همان الگو (همه به‌صورت رشته؛ سازگار با نسخه‌های قبلی) */
+  details?: ItemDetails;
   createdAt: string;
 };
 export type Vehicle = {
@@ -39,6 +42,8 @@ export type Vehicle = {
   /** مدل، مثلاً ۲۰۶ تیپ ۵ */
   model?: string;
   plate?: string;
+  /** شماره شاسی / VIN هفده‌کاراکتری */
+  vin?: string;
   year?: string;
   /** رنگ به فارسی؛ اگر رنگ فهرست نباشد همان متن ذخیره می‌شود */
   color?: string;
@@ -66,6 +71,8 @@ export type Periodic = {
   lastKm?: number;
   notes?: string;
   areaTab?: string;
+  /** مشخصات اختصاصی سرویس/مورد دوره‌ای */
+  details?: ItemDetails;
   createdAt: string;
 };
 export type LogEntry = {
@@ -85,6 +92,8 @@ export type LogEntry = {
   notes?: string;
   /** شناسهٔ تراکنش مالی مرتبط (اگر هزینه در بخش مالی هم ثبت شده باشد) */
   txnId?: string;
+  /** مشخصات اختصاصی تعمیر/سرویس/مورد */
+  details?: ItemDetails;
   createdAt: string;
 };
 export type DateCategory = "insurance" | "inspection" | "bill" | "birthday" | "document" | "installment" | "other";
@@ -106,6 +115,8 @@ export type ImportantDate = {
   /** اعتبار گواهینامه؛ موارد جدید ۵ و موارد قدیمی ۱۰ سال */
   validityYears?: number;
   areaTab?: string;
+  /** مشخصات اختصاصی الگو (شماره بیمه‌نامه، کد ملی، شناسه قبض و…) */
+  details?: ItemDetails;
   createdAt: string;
 };
 export type ShopItem = {
@@ -123,9 +134,11 @@ export type ShopItem = {
   /** شناسهٔ تراکنش مالی مرتبط با خرید */
   txnId?: string;
   areaTab?: string;
+  /** مشخصات اختصاصی الگوی خرید */
+  details?: ItemDetails;
   createdAt: string;
 };
-export type Habit = { id: string; title: string; emoji: string; days: string[]; areaTab?: string; createdAt: string };
+export type Habit = { id: string; title: string; emoji: string; days: string[]; areaTab?: string; details?: ItemDetails; createdAt: string };
 export type Txn = {
   id: string;
   type: "income" | "expense";
@@ -145,7 +158,7 @@ export type Debt = {
   settled: boolean;
   createdAt: string;
 };
-export type Note = { id: string; title: string; body: string; color: string; pinned: boolean; areaTab?: string; createdAt: string; updatedAt: string };
+export type Note = { id: string; title: string; body: string; color: string; pinned: boolean; areaTab?: string; details?: ItemDetails; createdAt: string; updatedAt: string };
 export type BankCard = {
   id: string;
   /** نام بانک (مثلاً ملت، ملی ایران، سامان…) */

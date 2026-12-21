@@ -6,6 +6,18 @@ import { isLicenseTitle, licenseValidityYears, LEGACY_LICENSE_VALIDITY_YEARS, NE
 import { addJalaliMonths, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, PhotoField, confirmDelete, inputCls, toast, toman } from "../ui";
+import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import {
+  G_DATES,
+  G_EXTRA,
+  G_MAIN,
+  G_MONEY,
+  cleanDetails,
+  extraLegacyToMap,
+  getTemplateMeta,
+  hydrateTemplateData,
+  validateTemplateDetails,
+} from "@/lib/item-fields";
 
 export const DATE_CATS: Record<DateCategory, { label: string; emoji: string }> = {
   birthday: { label: "تولد / سالگرد", emoji: "🎂" },
@@ -44,52 +56,168 @@ export function DateForm({
   const fallback = allowed[0];
   const initialCat = initial?.category ?? tpl?.category ?? fallback;
   const initialTitle = initial?.title ?? tpl?.title ?? "";
+  const hydrated = useMemo(
+    () =>
+      hydrateTemplateData(initialTitle, initial?.details, {
+        amount: initial?.amount,
+        date: initial?.date,
+      }),
+    // فقط در مقدار اولیهٔ باز شدن فرم
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const [f, setF] = useState({
-    title: initial?.title ?? tpl?.title ?? "",
-    date: (initial?.date ?? (todayISO() as string)) as string | undefined,
+    title: initialTitle,
+    date: (initial?.date ?? hydrated.corePatch.date ?? (todayISO() as string)) as string | undefined,
     category: (allowed.includes(initialCat) ? initialCat : fallback) as DateCategory,
     repeatYearly: isLicenseTitle(initialTitle) ? false : initial?.repeatYearly ?? tpl?.yearly ?? false,
     validityYears: initial?.validityYears ?? tpl?.validityYears ?? (initial && isLicenseTitle(initial.title) ? LEGACY_LICENSE_VALIDITY_YEARS : NEW_LICENSE_VALIDITY_YEARS),
-    amount: initial?.amount,
+    amount: initial?.amount ?? hydrated.corePatch.amount,
     notes: initial?.notes ?? "",
     vehicleId: initial?.vehicleId ?? vehicleId ?? "",
     photo: initial?.photo,
   });
+  const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
+  const meta = getTemplateMeta(f.title, f.category);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const license = isLicenseTitle(f.title);
-  return (
-    <Form
-      onSubmit={() => {
-        if (!f.title.trim() || !f.date) return;
-        const data = {
-          ...f,
-          date: f.date,
-          title: f.title.trim(),
-          vehicleId: f.vehicleId || null,
-          repeatYearly: license ? false : f.repeatYearly,
-          validityYears: license ? licenseValidityYears(f.validityYears) : undefined,
-        };
-        if (initial) updateItem("dates", initial.id, data);
-        else addItem("dates", data);
-        toast("ذخیره شد");
-        onClose();
+  const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
+  const save = () => {
+    if (!f.title.trim() || !f.date) return;
+    const detailsError = validateTemplateDetails(f.title, details);
+    if (detailsError) return toast(detailsError);
+    const data = {
+      ...f,
+      date: f.date,
+      title: f.title.trim(),
+      vehicleId: meta.showVehicle ? f.vehicleId || null : null,
+      repeatYearly: license ? false : meta.showRepeatYearly ? f.repeatYearly : false,
+      validityYears: license ? licenseValidityYears(f.validityYears) : undefined,
+      amount: meta.showAmount ? f.amount : undefined,
+      photo: meta.showPhoto ? f.photo : undefined,
+      details: cleanDetails(details, preservedUnknown),
+    };
+    if (initial) updateItem("dates", initial.id, data);
+    else addItem("dates", data);
+    toast("ذخیره شد");
+    onClose();
+  };
+  const extraBtn = initial && (
+    <Btn
+      v="danger"
+      onClick={() => {
+        if (confirmDelete()) {
+          removeItem("dates", initial.id);
+          onClose();
+        }
       }}
-      extra={
-        initial && (
-          <Btn
-            v="danger"
-            onClick={() => {
-              if (confirmDelete()) {
-                removeItem("dates", initial.id);
-                onClose();
-              }
-            }}
-          >
-            حذف
-          </Btn>
-        )
-      }
     >
+      حذف
+    </Btn>
+  );
+
+  // حالت الگو: فرم یکپارچه و دقیقاً ساخته‌شده از فیلدهای همان الگو (بدون فیلد عمومی تکراری/بی‌ربط)
+  if (meta.matched) {
+    const coreDateNode = (
+      <Field label={meta.coreDateLabel} hint={meta.coreDateHint}>
+        <DateInput value={f.date} onChange={(d) => set("date", d)} />
+      </Field>
+    );
+    const coreAmountNode = meta.showAmount ? (
+      <Field label={meta.coreAmountLabel}>
+        <NumInput value={f.amount} onChange={(n) => set("amount", n)} suffix="تومان" />
+      </Field>
+    ) : undefined;
+    const extras: GroupExtra[] = [];
+    if (!meta.fields.some((x) => x.bind === "coreDate")) {
+      extras.push({ key: "core:coreDate", group: G_DATES, node: coreDateNode, full: true });
+    }
+    if (license) {
+      extras.push({
+        key: "core:validity",
+        group: G_DATES,
+        node: (
+          <Field label="اعتبار گواهینامه" hint="موارد جدید ۵ سال و موارد قدیمی ۱۰ سال">
+            <select className={inputCls} value={f.validityYears ?? NEW_LICENSE_VALIDITY_YEARS} onChange={(e) => set("validityYears", Number(e.target.value))}>
+              <option value={5}>۵ ساله (جدید)</option>
+              <option value={10}>۱۰ ساله (قدیمی)</option>
+            </select>
+          </Field>
+        ),
+      });
+    } else if (meta.showRepeatYearly) {
+      extras.push({
+        key: "core:repeatYearly",
+        group: G_DATES,
+        full: true,
+        node: (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={f.repeatYearly} onChange={(e) => set("repeatYearly", e.target.checked)} />
+            هر سال تکرار شود
+          </label>
+        ),
+      });
+    }
+    if (meta.showAmount && coreAmountNode && !meta.fields.some((x) => x.bind === "coreAmount")) {
+      extras.push({ key: "core:coreAmount", group: G_MONEY, node: coreAmountNode });
+    }
+    if (meta.showVehicle && !vehicleId && vehicles.length > 0) {
+      extras.push({
+        key: "core:vehicle",
+        group: G_MAIN,
+        node: (
+          <Field label="مربوط به خودرو (اختیاری)">
+            <select className={inputCls} value={f.vehicleId ?? ""} onChange={(e) => set("vehicleId", e.target.value)}>
+              <option value="">—</option>
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {vehicleTitle(v)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ),
+      });
+    }
+    if (meta.showPhoto) {
+      extras.push({
+        key: "core:photo",
+        group: G_EXTRA,
+        full: true,
+        node: <PhotoField value={f.photo} onChange={(photo) => set("photo", photo)} />,
+      });
+    }
+    extras.push({
+      key: "core:notes",
+      group: G_EXTRA,
+      full: true,
+      node: (
+        <Field label="یادداشت">
+          <textarea rows={2} className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="توضیح تکمیلی…" />
+        </Field>
+      ),
+    });
+
+    return (
+      <Form onSubmit={save} extra={extraBtn}>
+        <Field label="عنوان">
+          <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+        </Field>
+        <UnifiedTemplateFields
+          fields={meta.fields}
+          values={details}
+          onChange={(k, v) => setDetails((d) => ({ ...d, [k]: v }))}
+          coreSlots={{ coreDate: coreDateNode, coreAmount: coreAmountNode }}
+          extras={extras}
+        />
+        <LegacyExtraFields entries={hydrated.extraLegacy} />
+      </Form>
+    );
+  }
+
+  // حالت سفارشی (خارج از الگوها): همان فرم عمومی قبلی بدون تغییر
+  return (
+    <Form onSubmit={save} extra={extraBtn}>
       <Field label="عنوان">
         <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={vehicleId ? "مثلاً بیمه شخص ثالث" : "مثلاً تولد مریم"} />
       </Field>
@@ -123,7 +251,7 @@ export function DateForm({
           هر سال تکرار شود
         </label>
       )}
-      <div className={`grid gap-3 ${!vehicleId ? "grid-cols-2" : "grid-cols-2"}`}>
+      <div className="grid grid-cols-2 gap-3">
         <Field label="مبلغ (اختیاری)">
           <NumInput value={f.amount} onChange={(n) => set("amount", n)} suffix="تومان" />
         </Field>
@@ -144,6 +272,7 @@ export function DateForm({
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="شماره سند، توضیح…" />
       </Field>
       <PhotoField value={f.photo} onChange={(photo) => set("photo", photo)} />
+      <LegacyExtraFields entries={hydrated.extraLegacy} />
     </Form>
   );
 }
@@ -196,6 +325,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
                     {d.amount ? ` · ${toman(d.amount)}` : ""}
                   </div>
                   {d.notes && <div className="mt-0.5 truncate text-[11px] text-muted">{d.notes}</div>}
+                  <DetailsSummary title={d.title} details={d.details} max={3} />
                 </div>
                 <div className="flex flex-col items-end gap-1">
                   <Badge tone={tone}>{days < 0 ? `منقضی شده (${relativeDays(date)})` : days === 0 ? "امروز!" : `${fa(days)} روز مانده`}</Badge>

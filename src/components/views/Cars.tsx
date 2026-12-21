@@ -12,6 +12,18 @@ import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, 
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
 import { GarageHero, CarSilhouette } from "./GarageHero";
+import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import {
+  G_DATES,
+  G_EXTRA,
+  G_MAIN,
+  G_MONEY,
+  cleanDetails,
+  extraLegacyToMap,
+  getTemplateMeta,
+  hydrateTemplateData,
+  validateTemplateDetails,
+} from "@/lib/item-fields";
 
 const KIND_EMOJI = { service: "🛠️", repair: "🔩", other: "📝" } as const;
 
@@ -39,6 +51,7 @@ function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClo
     color: initial?.color ? (knownColor ? initial.color : OTHER) : "",
     colorCustom: initial?.color && !knownColor ? initial.color : "",
     plate: initial?.plate ?? "",
+    vin: initial?.vin ?? "",
     year: initial?.year ?? "",
     fuel: initial?.fuel ?? "بنزین",
     odometer: initial?.odometer as number | undefined,
@@ -62,9 +75,10 @@ function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClo
           brand: brandFa || undefined,
           brandEn: brandEn || undefined,
           model: model || undefined,
-          color: colorLabel || undefined,
-          plate: f.plate,
-          year: f.year,
+        color: colorLabel || undefined,
+        plate: f.plate,
+        vin: f.vin.trim().toUpperCase() || undefined,
+        year: f.year,
           fuel: f.fuel,
           odometer: f.odometer ?? 0,
           notes: f.notes,
@@ -202,8 +216,11 @@ function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClo
           <NumInput value={f.odometer} onChange={(n) => set("odometer", n)} suffix="km" />
         </Field>
       </div>
+      <Field label="شماره شاسی / VIN (اختیاری)" hint="۱۷ کاراکتر انگلیسی/عدد، بدون I، O و Q">
+        <input className={`${inputCls} text-left font-mono`} dir="ltr" inputMode="text" maxLength={17} value={f.vin} onChange={(e) => set("vin", e.target.value.toUpperCase())} placeholder="مثلاً VF1XXXXXXXXXXXXXX" />
+      </Field>
       <Field label="یادداشت">
-        <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="شماره شاسی، بیمه‌نامه، نمایندگی…" />
+        <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="بیمه‌نامه، نمایندگی، توضیح…" />
       </Field>
     </Form>
   );
@@ -374,19 +391,33 @@ export function LogForm({
     : prefill?.vehicleId === undefined
       ? vehicle?.id ?? ""
       : prefill.vehicleId ?? "";
+  const schemaTitle = initial?.templateTitle ?? prefill?.templateTitle ?? initial?.title ?? prefill?.title ?? "";
+  const hydrated = useMemo(
+    () =>
+      hydrateTemplateData(schemaTitle, initial?.details, {
+        cost: initial?.cost,
+        place: initial?.place,
+        date: initial?.date,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const [f, setF] = useState({
     vehicleId: initialVehicleId,
     kind: initialKind,
     title: initial?.title ?? prefill?.title ?? "",
     emoji: initial?.emoji ?? prefill?.emoji ?? (initialKind === "other" ? "📝" : "🔩"),
     templateTitle: initial?.templateTitle ?? prefill?.templateTitle,
-    date: (initial?.date ?? todayISO()) as string | undefined,
+    date: (initial?.date ?? hydrated.corePatch.date ?? todayISO()) as string | undefined,
     km: initial?.km ?? (initialVehicleId ? vehicle?.odometer : undefined),
-    cost: initial?.cost,
-    place: initial?.place ?? "",
+    cost: initial?.cost ?? hydrated.corePatch.cost,
+    place: initial?.place ?? hydrated.corePatch.place ?? "",
     notes: initial?.notes ?? "",
   });
   const [toMoney, setToMoney] = useState(!initial);
+  const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
+  const meta = getTemplateMeta(f.templateTitle || f.title);
+  const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const selectedVehicle = vehicles.find((v) => v.id === f.vehicleId) ?? (vehicle?.id === f.vehicleId ? vehicle : null);
   const label = selectedVehicle ? vehicleTitle(selectedVehicle) : "";
@@ -395,64 +426,173 @@ export function LogForm({
     setF((previous) => ({ ...previous, vehicleId: id, km: id ? (previous.km ?? next?.odometer) : undefined }));
   };
 
-  return (
-    <Form
-      onSubmit={() => {
-        if (!f.title.trim()) return;
-        const data = {
-          ...f,
-          date: f.date ?? todayISO(),
-          title: f.title.trim(),
-          emoji: f.emoji.trim() || undefined,
-          templateTitle: f.templateTitle || undefined,
-          vehicleId: f.vehicleId || null,
-          km: f.vehicleId ? f.km : undefined,
-        };
-        if (initial) {
-          updateItem("logs", initial.id, data);
-          // تراکنش مرتبط را با هزینه/تاریخ/شرح جدید هم‌گام کن
-          if (initial.txnId) {
-            if (f.cost) {
-              updateItem("txns", initial.txnId, { amount: f.cost, date: data.date, note: label ? `${label}: ${data.title}` : data.title });
-            } else {
-              removeItem("txns", initial.txnId);
-              updateItem("logs", initial.id, { txnId: undefined });
-            }
-          }
+  const save = () => {
+    if (!f.title.trim()) return;
+    const detailsError = validateTemplateDetails(f.templateTitle || f.title, details);
+    if (detailsError) return toast(detailsError);
+    const data = {
+      ...f,
+      date: f.date ?? todayISO(),
+      title: f.title.trim(),
+      emoji: f.emoji.trim() || undefined,
+      templateTitle: f.templateTitle || undefined,
+      vehicleId: f.vehicleId || null,
+      km: f.vehicleId ? f.km : undefined,
+      details: cleanDetails(details, preservedUnknown),
+    };
+    if (initial) {
+      updateItem("logs", initial.id, data);
+      if (initial.txnId) {
+        if (f.cost) {
+          updateItem("txns", initial.txnId, { amount: f.cost, date: data.date, note: label ? `${label}: ${data.title}` : data.title });
         } else {
-          const logId = addItem("logs", data);
-          if (f.cost && toMoney) {
-            const txnId = addItem("txns", {
-              type: "expense",
-              amount: f.cost,
-              category: "خودرو",
-              date: data.date,
-              note: label ? `${label}: ${data.title}` : data.title,
-            });
-            updateItem("logs", logId, { txnId });
-          }
+          removeItem("txns", initial.txnId);
+          updateItem("logs", initial.id, { txnId: undefined });
         }
-        if (selectedVehicle && f.km && f.km > selectedVehicle.odometer) updateItem("vehicles", selectedVehicle.id, { odometer: f.km });
-        toast("ثبت شد");
-        onClose();
-      }}
-      extra={
-        initial && (
-          <Btn
-            v="danger"
-            onClick={() => {
-              if (confirmDelete()) {
-                if (initial.txnId) removeItem("txns", initial.txnId);
-                removeItem("logs", initial.id);
-                onClose();
-              }
-            }}
-          >
-            حذف
-          </Btn>
-        )
       }
+    } else {
+      const logId = addItem("logs", data);
+      if (f.cost && toMoney) {
+        const txnId = addItem("txns", {
+          type: "expense",
+          amount: f.cost,
+          category: "خودرو",
+          date: data.date,
+          note: label ? `${label}: ${data.title}` : data.title,
+        });
+        updateItem("logs", logId, { txnId });
+      }
+    }
+    if (selectedVehicle && f.km && f.km > selectedVehicle.odometer) updateItem("vehicles", selectedVehicle.id, { odometer: f.km });
+    toast("ثبت شد");
+    onClose();
+  };
+  const extraBtn = initial && (
+    <Btn
+      v="danger"
+      onClick={() => {
+        if (confirmDelete()) {
+          if (initial.txnId) removeItem("txns", initial.txnId);
+          removeItem("logs", initial.id);
+          onClose();
+        }
+      }}
     >
+      حذف
+    </Btn>
+  );
+
+  if (meta.matched) {
+    const corePlaceNode = meta.showPlace ? (
+      <Field label={meta.corePlaceLabel}>
+        <input className={inputCls} value={f.place} onChange={(e) => set("place", e.target.value)} />
+      </Field>
+    ) : undefined;
+    const coreCostNode = (
+      <Field label={meta.coreCostLabel}>
+        <NumInput value={f.cost} onChange={(n) => set("cost", n)} suffix="تومان" />
+      </Field>
+    );
+    const extras: GroupExtra[] = [
+      {
+        key: "core:vehicle",
+        group: G_MAIN,
+        node: (
+          <Field label="خودرو (اختیاری)" hint="می‌توانی فعلاً بدون خودرو ثبت کنی و بعداً آن را متصل کنی.">
+            <select className={inputCls} value={f.vehicleId} onChange={(e) => changeVehicle(e.target.value)}>
+              <option value="">بدون خودرو</option>
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {vehicleTitle(v)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ),
+      },
+      ...(selectedVehicle
+        ? [
+            {
+              key: "core:km",
+              group: G_MAIN,
+              node: (
+                <Field label="کارکرد" hint={`کارکرد فعلی: ${money(selectedVehicle.odometer)} km`}>
+                  <NumInput value={f.km} onChange={(n) => set("km", n)} suffix="km" />
+                </Field>
+              ),
+            },
+          ]
+        : []),
+      {
+        key: "core:date",
+        group: G_DATES,
+        full: true,
+        node: (
+          <Field label="تاریخ انجام">
+            <DateInput value={f.date} onChange={(d) => set("date", d)} />
+          </Field>
+        ),
+      },
+      ...(!meta.fields.some((x) => x.bind === "coreCost") ? [{ key: "core:coreCost", group: G_MONEY, node: coreCostNode }] : []),
+      ...(!initial && f.cost
+        ? [
+            {
+              key: "core:toMoney",
+              group: G_MONEY,
+              full: true,
+              node: (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={toMoney} onChange={(e) => setToMoney(e.target.checked)} />
+                  هزینه در بخش مالی هم ثبت شود
+                </label>
+              ),
+            },
+          ]
+        : []),
+      ...(meta.showPlace && corePlaceNode && !meta.fields.some((x) => x.bind === "corePlace")
+        ? [{ key: "core:corePlace", group: G_EXTRA, node: corePlaceNode }]
+        : []),
+      {
+        key: "core:notes",
+        group: G_EXTRA,
+        full: true,
+        node: (
+          <Field label="یادداشت">
+            <textarea rows={2} className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
+          </Field>
+        ),
+      },
+    ];
+    return (
+      <Form onSubmit={save} extra={extraBtn}>
+        {initial?.kind === "service" ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2 text-xs leading-5 text-muted">
+            <Badge tone="brand">🛠️ سرویس</Badge>
+            این مورد از بخش «سرویس‌های دوره‌ای» ثبت شده است؛ سرویس‌های جدید را همان‌جا ثبت کن.
+          </div>
+        ) : null}
+        <div className="grid grid-cols-[64px_1fr] gap-3">
+          <Field label="نماد">
+            <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
+          </Field>
+          <Field label="عنوان">
+            <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+          </Field>
+        </div>
+        <UnifiedTemplateFields
+          fields={meta.fields}
+          values={details}
+          onChange={(k, v) => setDetails((d) => ({ ...d, [k]: v }))}
+          coreSlots={{ corePlace: corePlaceNode, coreCost: coreCostNode }}
+          extras={extras}
+        />
+        <LegacyExtraFields entries={hydrated.extraLegacy} />
+      </Form>
+    );
+  }
+
+  return (
+    <Form onSubmit={save} extra={extraBtn}>
       {initial?.kind === "service" ? (
         <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2 text-xs leading-5 text-muted">
           <Badge tone="brand">🛠️ سرویس</Badge>
@@ -502,6 +642,7 @@ export function LogForm({
           هزینه در بخش مالی هم ثبت شود
         </label>
       )}
+      <LegacyExtraFields entries={hydrated.extraLegacy} />
     </Form>
   );
 }
@@ -618,9 +759,10 @@ function History({ vehicle, mode = "repair", onOpenTemplates }: { vehicle?: Vehi
                           {log.place && ` · ${log.place}`}
                           {!log.vehicleId && " · بدون خودرو"}
                         </div>
-                        {log.notes && <p className="mt-1 text-[11px] leading-5 text-muted">{log.notes}</p>}
-                      </div>
-                      <IconBtn name="edit" label={`ویرایش ثبت ${formatJalali(log.date)}`} onClick={() => setEdit(log)} />
+                          {log.notes && <p className="mt-1 text-[11px] leading-5 text-muted">{log.notes}</p>}
+                          <DetailsSummary title={log.templateTitle ?? log.title} details={log.details} max={3} />
+                        </div>
+                        <IconBtn name="edit" label={`ویرایش ثبت ${formatJalali(log.date)}`} onClick={() => setEdit(log)} />
                     </div>
                   ))}
                 </div>

@@ -4,6 +4,16 @@ import { addItem, periodicInfo, removeItem, updateItem, useData, type Periodic, 
 import { getGeneralPeriodicTemplates, getVehiclePeriodicTemplates, type PeriodicTemplateEntry } from "@/lib/areas";
 import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, Modal, NumInput, PageHeader, Progress, confirmDelete, inputCls, money, toast } from "../ui";
+import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import {
+  G_DATES,
+  G_EXTRA,
+  cleanDetails,
+  extraLegacyToMap,
+  getTemplateMeta,
+  hydrateTemplateData,
+  validateTemplateDetails,
+} from "@/lib/item-fields";
 
 export const VEHICLE_TPL: PeriodicTemplateEntry[] = getVehiclePeriodicTemplates();
 export const GENERAL_TPL: PeriodicTemplateEntry[] = getGeneralPeriodicTemplates();
@@ -79,33 +89,124 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
   });
   const vehicles = useData("vehicles");
   const v = vehicles.find((x) => x.id === vehicleId);
+  const hydrated = useMemo(
+    () => hydrateTemplateData(initial?.title, initial?.details),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
+  const meta = getTemplateMeta(f.title);
+  const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, val: (typeof f)[K]) => setF((s) => ({ ...s, [k]: val }));
-  return (
-    <Form
-      onSubmit={() => {
-        if (!f.title.trim()) return;
-        if (!f.intervalDays && !f.intervalKm) return toast("حداقل یکی از دوره‌ها (روز یا کیلومتر) را وارد کنید");
-        const data = { ...f, title: f.title.trim(), vehicleId, lastKm: vehicleId ? (f.lastKm ?? v?.odometer) : undefined };
-        if (initial) updateItem("periodic", initial.id, data);
-        else addItem("periodic", data);
-        onClose();
+  const save = () => {
+    if (!f.title.trim()) return;
+    if (!f.intervalDays && !f.intervalKm) return toast("حداقل یکی از دوره‌ها (روز یا کیلومتر) را وارد کنید");
+    const detailsError = validateTemplateDetails(f.title, details);
+    if (detailsError) return toast(detailsError);
+    const data = {
+      ...f,
+      title: f.title.trim(),
+      vehicleId,
+      lastKm: vehicleId ? (f.lastKm ?? v?.odometer) : undefined,
+      details: cleanDetails(details, preservedUnknown),
+    };
+    if (initial) updateItem("periodic", initial.id, data);
+    else addItem("periodic", data);
+    onClose();
+  };
+  const extraBtn = initial && (
+    <Btn
+      v="danger"
+      onClick={() => {
+        if (confirmDelete()) {
+          removeItem("periodic", initial.id);
+          onClose();
+        }
       }}
-      extra={
-        initial && (
-          <Btn
-            v="danger"
-            onClick={() => {
-              if (confirmDelete()) {
-                removeItem("periodic", initial.id);
-                onClose();
-              }
-            }}
-          >
-            حذف
-          </Btn>
-        )
-      }
     >
+      حذف
+    </Btn>
+  );
+
+  // حالت الگو: فرم یکپارچه فقط از فیلدهای همان الگو + اسلات‌های دوره/تاریخ در گروه «تاریخ‌ها و یادآوری»
+  if (meta.matched) {
+    const extras: GroupExtra[] = [
+      {
+        key: "core:intervalDays",
+        group: G_DATES,
+        node: (
+          <Field label={meta.coreIntervalDaysLabel}>
+            <NumInput value={f.intervalDays} onChange={(n) => set("intervalDays", n)} suffix="روز" money={false} />
+          </Field>
+        ),
+      },
+      {
+        key: "core:lastDate",
+        group: G_DATES,
+        full: !vehicleId,
+        node: (
+          <Field label={meta.coreLastDateLabel}>
+            <DateInput value={f.lastDate} onChange={(d) => set("lastDate", d)} clearable />
+          </Field>
+        ),
+      },
+      ...(vehicleId
+        ? [
+            {
+              key: "core:intervalKm",
+              group: G_DATES,
+              node: (
+                <Field label="هر چند کیلومتر؟">
+                  <NumInput value={f.intervalKm} onChange={(n) => set("intervalKm", n)} suffix="km" />
+                </Field>
+              ),
+            },
+            {
+              key: "core:lastKm",
+              group: G_DATES,
+              node: (
+                <Field label="کارکرد در آخرین سرویس" hint={v ? `کارکرد فعلی خودرو: ${money(v.odometer)} km` : undefined}>
+                  <NumInput value={f.lastKm} onChange={(n) => set("lastKm", n)} suffix="km" />
+                </Field>
+              ),
+            },
+          ]
+        : []),
+      {
+        key: "core:notes",
+        group: G_EXTRA,
+        full: true,
+        node: (
+          <Field label="یادداشت">
+            <textarea rows={2} className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="توضیح تکمیلی…" />
+          </Field>
+        ),
+      },
+    ];
+    return (
+      <Form onSubmit={save} extra={extraBtn}>
+        <div className="grid grid-cols-[64px_1fr] gap-3">
+          <Field label="نماد">
+            <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
+          </Field>
+          <Field label="عنوان">
+            <input autoFocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
+          </Field>
+        </div>
+        <UnifiedTemplateFields
+          fields={meta.fields}
+          values={details}
+          onChange={(k, val) => setDetails((d) => ({ ...d, [k]: val }))}
+          extras={extras}
+        />
+        <LegacyExtraFields entries={hydrated.extraLegacy} />
+      </Form>
+    );
+  }
+
+  // حالت سفارشی: همان فرم عمومی قبلی بدون تغییر
+  return (
+    <Form onSubmit={save} extra={extraBtn}>
       <div className="grid grid-cols-[64px_1fr] gap-3">
         <Field label="نماد">
           <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
@@ -135,6 +236,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
       <Field label="یادداشت">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
+      <LegacyExtraFields entries={hydrated.extraLegacy} />
     </Form>
   );
 }
@@ -265,6 +367,7 @@ export function PeriodicList({ vehicleId, onOpenTemplates }: { vehicleId: string
                     {p.intervalDays && p.intervalKm ? " / " : ""}
                     {p.intervalKm ? `${money(p.intervalKm)} km` : ""}
                   </div>
+                  <DetailsSummary title={p.title} details={p.details} max={3} />
                 </div>
               </div>
               <div className="mt-3 flex items-center gap-2">

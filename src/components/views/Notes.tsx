@@ -2,7 +2,9 @@
 import { useMemo, useState } from "react";
 import { addItem, removeItem, updateItem, useData, type Note } from "@/lib/store";
 import { formatJalali } from "@/lib/jalali";
-import { Btn, Empty, Fab, Field, Form, Icon, Modal, PageHeader, confirmDelete, inputCls } from "../ui";
+import { Btn, Empty, Fab, Field, Form, Icon, Modal, PageHeader, confirmDelete, inputCls, toast } from "../ui";
+import { LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import { G_EXTRA, cleanDetails, extraLegacyToMap, getTemplateMeta, hydrateTemplateData, validateTemplateDetails } from "@/lib/item-fields";
 
 const COLORS: Record<string, string> = {
   default: "bg-surface border-line",
@@ -17,11 +19,26 @@ const COLOR_LABEL: Record<string, string> = { default: "پیش‌فرض", yellow
 
 function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void }) {
   const [f, setF] = useState({ title: initial?.title ?? "", body: initial?.body ?? "", color: initial?.color ?? "default", pinned: initial?.pinned ?? false });
+  const hydrated = useMemo(
+    () => hydrateTemplateData(initial?.title, initial?.details),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
+  const meta = getTemplateMeta(f.title);
+  const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
+  const bodyField = (
+    <Field label="متن یادداشت">
+      <textarea rows={meta.matched ? 5 : 8} className={inputCls} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+    </Field>
+  );
   return (
     <Form
       onSubmit={() => {
         if (!f.title.trim() && !f.body.trim()) return;
-        const data = { ...f, updatedAt: new Date().toISOString() };
+        const detailsError = validateTemplateDetails(f.title, details);
+        if (detailsError) return toast(detailsError);
+        const data = { ...f, updatedAt: new Date().toISOString(), details: cleanDetails(details, preservedUnknown) };
         if (initial) updateItem("notes", initial.id, data);
         else addItem("notes", data);
         onClose();
@@ -45,9 +62,17 @@ function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void })
       <Field label="عنوان">
         <input autoFocus className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
       </Field>
-      <Field label="متن یادداشت">
-        <textarea rows={8} className={inputCls} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
-      </Field>
+      {meta.matched ? (
+        <UnifiedTemplateFields
+          fields={meta.fields}
+          values={details}
+          onChange={(k, v) => setDetails((d) => ({ ...d, [k]: v }))}
+          extras={[{ key: "core:body", group: G_EXTRA, full: true, node: bodyField } as GroupExtra]}
+        />
+      ) : (
+        bodyField
+      )}
+      <LegacyExtraFields entries={hydrated.extraLegacy} />
       <div className="flex items-center justify-between">
         <div className="flex gap-2">
           {Object.keys(COLORS).map((c) => (

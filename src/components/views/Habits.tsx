@@ -1,9 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { addItem, removeItem, toggleHabitDay, updateItem, useData, type Habit } from "@/lib/store";
 import { getHabitSuggestions } from "@/lib/areas";
 import { WEEKDAYS_SHORT, addDays, fa, formatJalali, todayISO, weekdayIndex } from "@/lib/jalali";
-import { Btn, Card, Empty, Fab, Field, Form, Icon, IconBtn, Modal, PageHeader, Stat, confirmDelete, inputCls } from "../ui";
+import { Btn, Card, Empty, Fab, Field, Form, Icon, IconBtn, Modal, PageHeader, Stat, confirmDelete, inputCls, toast } from "../ui";
+import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields } from "../ItemFields";
+import { cleanDetails, extraLegacyToMap, getTemplateMeta, hydrateTemplateData, validateTemplateDetails } from "@/lib/item-fields";
 
 const SUGGEST = getHabitSuggestions();
 
@@ -21,12 +23,23 @@ export function streakOf(days: string[], today = todayISO()) {
 function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void }) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [emoji, setEmoji] = useState(initial?.emoji ?? "✅");
+  const hydrated = useMemo(
+    () => hydrateTemplateData(initial?.title, initial?.details),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
+  const meta = getTemplateMeta(title);
+  const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   return (
     <Form
       onSubmit={() => {
         if (!title.trim()) return;
-        if (initial) updateItem("habits", initial.id, { title: title.trim(), emoji });
-        else addItem("habits", { title: title.trim(), emoji, days: [] });
+        const detailsError = validateTemplateDetails(title, details);
+        if (detailsError) return toast(detailsError);
+        const cd = cleanDetails(details, preservedUnknown);
+        if (initial) updateItem("habits", initial.id, { title: title.trim(), emoji, details: cd });
+        else addItem("habits", { title: title.trim(), emoji, days: [], details: cd });
         onClose();
       }}
       extra={
@@ -53,6 +66,14 @@ function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void 
           <input autoFocus required className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
       </div>
+      {meta.matched && (
+        <UnifiedTemplateFields
+          fields={meta.fields}
+          values={details}
+          onChange={(k, v) => setDetails((d) => ({ ...d, [k]: v }))}
+        />
+      )}
+      <LegacyExtraFields entries={hydrated.extraLegacy} />
       {!initial && (
         <div className="flex flex-wrap gap-1.5">
           {SUGGEST.map(([e, t]) => (
@@ -94,6 +115,7 @@ export default function Habits() {
                   <div className="text-xs text-muted">
                     🔥 {fa(streak)} روز پیاپی · {fa(Math.round((last30 / 30) * 100))}٪ در ۳۰ روز اخیر
                   </div>
+                  <DetailsSummary title={h.title} details={h.details} max={2} />
                 </div>
                 <IconBtn name="edit" label="ویرایش" onClick={() => setEdit(h)} />
               </div>

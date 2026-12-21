@@ -404,6 +404,7 @@ export const AREAS: Area[] = [
         items: [
           { type: "task", title: "بررسی و پرداخت مالیات شخصی", priority: 2 },
           { type: "periodic", title: "تغییر رمزهای مهم", emoji: "🔑", intervalDays: 180 },
+          { type: "periodic", title: "تمدید شارژ و بستهٔ سیم‌کارت", emoji: "📱", intervalDays: 30 },
         ],
       },
 
@@ -645,6 +646,7 @@ export const AREAS: Area[] = [
         items: [
           { type: "task", title: "ثبت همهٔ هزینه‌های هفته", priority: 2, repeat: "weekly" },
           { type: "task", title: "بررسی بودجهٔ ماه", priority: 1, repeat: "monthly" },
+          { type: "periodic", title: "تمدید اشتراک سرویس‌های دیجیتال", emoji: "🔁", intervalDays: 30 },
         ],
       },
       {
@@ -667,6 +669,8 @@ export const AREAS: Area[] = [
         items: [
           { type: "periodic", title: "پرداخت قسط وام", emoji: "🏦", intervalDays: 30 },
           { type: "date", title: "موعد پرداخت بدهی", category: "installment", repeatYearly: false },
+          { type: "date", title: "سررسید چک پرداختی", category: "installment", repeatYearly: false },
+          { type: "date", title: "سررسید چک دریافتی", category: "installment", repeatYearly: false },
         ],
       },
       {

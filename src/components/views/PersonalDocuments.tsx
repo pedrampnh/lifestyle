@@ -1,16 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { addItem, getState, removeItem, updateItem, useData, type ImportantDate } from "@/lib/store";
 import {
+  docExpiryDateLabel,
+  docIssueDateLabel,
   getPersonalDocumentType,
+  hydratePersonalDocument,
   PERSONAL_DOCUMENT_TYPES,
   personalDocumentReminderTitle,
   type PersonalDocument,
+  type PersonalDocumentField,
   type PersonalDocumentKind,
 } from "@/lib/personal-documents";
 import { diffDays, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, PhotoField, confirmDelete, inputCls, toast } from "../ui";
+import { GroupHeading, LegacyExtraFields } from "../ItemFields";
+import { validationError, type ValidationKind } from "@/lib/validators";
 
 const AREA_TAB = "personal-documents" as const;
 
@@ -61,8 +67,13 @@ export function PersonalDocumentsSection({
         <div className="grid gap-3 sm:grid-cols-2">
           {shown.map((document) => {
             const type = getPersonalDocumentType(document.kind);
+            const hDoc = hydratePersonalDocument(document);
             const values = type.fields
-              .map((field) => ({ field, value: document.fields[field.key]?.trim() }))
+              .map((field) => {
+                const raw = hDoc.fields[field.key]?.trim();
+                const text = raw === "سایر" && hDoc.fields[`${field.key}Other`]?.trim() ? hDoc.fields[`${field.key}Other`].trim() : raw;
+                return { field, value: text };
+              })
               .filter((item): item is { field: (typeof type.fields)[number]; value: string } => !!item.value)
               .slice(0, compact ? 2 : 4);
             const days = document.expiryDate ? diffDays(document.expiryDate, today) : undefined;
@@ -87,9 +98,12 @@ export function PersonalDocumentsSection({
                           {field.label}: {field.type === "date" ? formatJalali(value, { short: true }) : value}
                         </div>
                       ))}
-                      {document.issueDate && <div>صدور: {formatJalali(document.issueDate, { short: true })}</div>}
+                      {hDoc.issueDate && <div>صدور: {formatJalali(hDoc.issueDate, { short: true })}</div>}
                       {document.expiryDate && <div>انقضا: {formatJalali(document.expiryDate, { short: true })} ({relativeDays(document.expiryDate, today)})</div>}
                       {!document.expiryDate && <div>یادآور انقضا ندارد</div>}
+                      {!compact && hDoc.extraLegacy.map((leg) => (
+                        <div key={leg.key} className="truncate">{leg.label}: {leg.value}</div>
+                      ))}
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col gap-1">
@@ -124,10 +138,15 @@ export function PersonalDocumentsSection({
 /** فرم ثبت/ویرایش سند با فیلدهای مخصوص نوع انتخاب‌شده. */
 export function PersonalDocumentForm({ initial, initialKind, onClose }: { initial?: PersonalDocument; initialKind?: PersonalDocumentKind; onClose: () => void }) {
   const [kind, setKind] = useState<PersonalDocumentKind>(initial?.kind ?? initialKind ?? "national-card");
+  const hydrated = useMemo(
+    () => hydratePersonalDocument(initial),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const [typeQuery, setTypeQuery] = useState("");
   const [title, setTitle] = useState(initial?.title ?? "");
-  const [fields, setFields] = useState<Record<string, string>>(initial?.fields ?? {});
-  const [issueDate, setIssueDate] = useState<string | undefined>(initial?.issueDate);
+  const [fields, setFields] = useState<Record<string, string>>(hydrated.fields);
+  const [issueDate, setIssueDate] = useState<string | undefined>(hydrated.issueDate);
   const [expiryDate, setExpiryDate] = useState<string | undefined>(initial?.expiryDate);
   const [photo, setPhoto] = useState<string | undefined>(initial?.photo);
   const [notes, setNotes] = useState(initial?.notes ?? "");
@@ -150,7 +169,27 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
       toast("عنوان سند را وارد کن");
       return;
     }
+    for (const field of type.fields) {
+      const value = (fields[field.key] ?? "").trim();
+      if (field.required && !value) {
+        toast(`«${field.label}» را وارد کن`);
+        return;
+      }
+      const validatedKinds: string[] = ["nationalCode", "mobile", "postalCode", "sheba", "cardNo", "latin"];
+      if (value && field.type && validatedKinds.includes(field.type)) {
+        const error = validationError(field.type as ValidationKind, value);
+        if (error) {
+          toast(`${field.label}: ${error}`);
+          return;
+        }
+      }
+    }
     const cleanFields: Record<string, string> = {};
+    if (initial && kind === initial.kind) {
+      hydrated.extraLegacy.forEach((leg) => {
+        if (leg.value) cleanFields[leg.key] = leg.value;
+      });
+    }
     Object.entries(fields).forEach(([key, value]) => {
       const clean = value.trim();
       if (clean) cleanFields[key] = clean;
@@ -225,42 +264,160 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
         </Field>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        {type.fields.map((field) => (
-          <Field key={field.key} label={field.label}>
-            {field.type === "date" ? (
-              <DateInput value={fields[field.key]} onChange={(value) => setField(field.key, value)} clearable />
-            ) : (
-              <input
-                className={inputCls}
-                value={fields[field.key] ?? ""}
-                onChange={(event) => setField(field.key, event.target.value)}
-                placeholder={field.placeholder}
-              />
+      {(() => {
+        const mainFields = type.fields.filter((f) => (f.group ?? "اطلاعات اصلی") === "اطلاعات اصلی");
+        const dateFields = type.fields.filter((f) => f.group === "تاریخ‌ها و یادآوری");
+        const extraFields = type.fields.filter((f) => f.group === "جزئیات تکمیلی");
+        return (
+          <div className="space-y-4">
+            {mainFields.length > 0 && (
+              <div className="space-y-3">
+                <GroupHeading title="اطلاعات اصلی" />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {mainFields.map((field) => (
+                    <DocField key={field.key} field={field} value={fields[field.key] ?? ""} all={fields} onChange={setField} />
+                  ))}
+                </div>
+              </div>
             )}
-          </Field>
-        ))}
-      </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="تاریخ صدور (اختیاری)">
-          <DateInput value={issueDate} onChange={setIssueDate} clearable />
-        </Field>
-        <Field label="تاریخ انقضا (اختیاری)" hint="با وارد کردن این تاریخ، یادآور خودکار ساخته می‌شود.">
-          <DateInput value={expiryDate} onChange={setExpiryDate} clearable />
-        </Field>
-      </div>
+            <div className="space-y-3">
+              <GroupHeading title="تاریخ‌ها و یادآوری" />
+              <div className="grid gap-3 sm:grid-cols-2">
+                {dateFields.map((field) => (
+                  <DocField key={field.key} field={field} value={fields[field.key] ?? ""} all={fields} onChange={setField} />
+                ))}
+                <Field label={docIssueDateLabel(kind)}>
+                  <DateInput value={issueDate} onChange={setIssueDate} clearable />
+                </Field>
+                <Field label={docExpiryDateLabel(kind)} hint="با وارد کردن این تاریخ، یادآور خودکار ساخته می‌شود.">
+                  <DateInput value={expiryDate} onChange={setExpiryDate} clearable />
+                </Field>
+              </div>
+              <div className={`rounded-xl px-3 py-2 text-[11px] leading-5 ${expiryDate ? "bg-brand-soft text-brand" : "bg-surface2 text-muted"}`}>
+                <Icon name="bell" className="ml-1 inline h-4 w-4 align-middle" />
+                {expiryDate ? `یادآور انقضا برای ${formatJalali(expiryDate, { short: true })} فعال می‌شود.` : "این سند بدون تاریخ انقضا، یادآور ندارد."}
+              </div>
+            </div>
 
-      <div className={`rounded-xl px-3 py-2 text-[11px] leading-5 ${expiryDate ? "bg-brand-soft text-brand" : "bg-surface2 text-muted"}`}>
-        <Icon name="bell" className="ml-1 inline h-4 w-4 align-middle" />
-        {expiryDate ? `یادآور انقضا برای ${formatJalali(expiryDate, { short: true })} فعال می‌شود.` : "این سند بدون تاریخ انقضا، یادآور ندارد."}
-      </div>
+            <div className="space-y-3">
+              <GroupHeading title="جزئیات تکمیلی" />
+              {extraFields.length > 0 && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {extraFields.map((field) => (
+                    <DocField key={field.key} field={field} value={fields[field.key] ?? ""} all={fields} onChange={setField} />
+                  ))}
+                </div>
+              )}
+              <PhotoField value={photo} onChange={setPhoto} />
+              <Field label="یادداشت (اختیاری)">
+                <textarea className={`${inputCls} min-h-20 resize-y`} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="محل نگهداری، توضیح یا شمارهٔ پیگیری…" />
+              </Field>
+            </div>
 
-      <PhotoField value={photo} onChange={setPhoto} />
-      <Field label="توضیحات (اختیاری)">
-        <textarea className={`${inputCls} min-h-20 resize-y`} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="محل نگهداری، توضیح یا شمارهٔ پیگیری…" />
-      </Field>
+            {initial && kind === initial.kind && <LegacyExtraFields entries={hydrated.extraLegacy} />}
+          </div>
+        );
+      })()}
     </Form>
+  );
+}
+
+/** ورودی هر فیلد سند شخصی با توجه به نوع آن (انتخابی، چیپ، تاریخ، اعتبارسنجی ایرانی) */
+function DocField({
+  field,
+  value,
+  all,
+  onChange,
+}: {
+  field: PersonalDocumentField;
+  value: string;
+  all: Record<string, string>;
+  onChange: (key: string, value: string | undefined) => void;
+}) {
+  const [touched, setTouched] = useState(false);
+  const span = field.type === "textarea" || field.type === "chips" ? "sm:col-span-2" : "";
+  const label = field.required ? `${field.label} *` : field.label;
+  let control: ReactNode;
+
+  if (field.type === "date") {
+    control = <DateInput value={value || undefined} onChange={(v) => onChange(field.key, v)} clearable />;
+  } else if (field.type === "textarea") {
+    control = (
+      <textarea rows={2} className={inputCls} value={value} placeholder={field.placeholder} onChange={(e) => onChange(field.key, e.target.value)} />
+    );
+  } else if (field.type === "select") {
+    const options = field.other && field.options && !field.options.includes("سایر") ? [...field.options, "سایر"] : field.options ?? [];
+    control = (
+      <div className="space-y-2">
+        <select className={inputCls} value={value} onChange={(e) => onChange(field.key, e.target.value)}>
+          <option value="">— انتخاب —</option>
+          {value && !options.includes(value) && <option value={value}>{value}</option>}
+          {options.map((o) => (
+            <option key={o} value={o}>
+              {o}
+            </option>
+          ))}
+        </select>
+        {field.other && value === "سایر" && (
+          <input className={inputCls} value={all[`${field.key}Other`] ?? ""} placeholder="مقدار «سایر» را بنویس…" onChange={(e) => onChange(`${field.key}Other`, e.target.value)} />
+        )}
+      </div>
+    );
+  } else if (field.type === "chips") {
+    const selected = value ? value.split(/،|,/).map((s) => s.trim()).filter(Boolean) : [];
+    const toggle = (o: string) => {
+      const next = selected.includes(o) ? selected.filter((x) => x !== o) : [...selected, o];
+      onChange(field.key, next.join("، "));
+    };
+    control = (
+      <div className="flex flex-wrap gap-1.5">
+        {(field.options ?? []).map((o) => {
+          const on = selected.includes(o);
+          return (
+            <button
+              key={o}
+              type="button"
+              aria-pressed={on}
+              onClick={() => toggle(o)}
+              className={`rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition active:scale-95 ${
+                on ? "border-brand bg-brand-soft text-brand" : "border-line bg-surface2/50 text-muted hover:border-brand/40"
+              }`}
+            >
+              {on ? "✓ " : ""}
+              {o}
+            </button>
+          );
+        })}
+      </div>
+    );
+  } else {
+    const kind = field.type as ValidationKind | undefined;
+    const validated = !!kind && ["nationalCode", "mobile", "postalCode", "sheba", "cardNo", "latin"].includes(kind);
+    const error = validated && value ? validationError(kind as ValidationKind, value) : null;
+    const dir = field.dir ?? (kind === "latin" || kind === "cardNo" || kind === "sheba" ? "ltr" : undefined);
+    control = (
+      <div>
+        <input
+          className={`${inputCls} ${dir === "ltr" ? "text-left font-mono placeholder:text-right placeholder:font-sans" : ""} ${error && touched ? "!border-red-400 !ring-2 !ring-red-400/15" : ""}`}
+          dir={dir}
+          inputMode={kind === "nationalCode" || kind === "postalCode" || kind === "cardNo" || kind === "sheba" ? "numeric" : kind === "mobile" ? "tel" : undefined}
+          value={value}
+          placeholder={field.placeholder}
+          onChange={(e) => onChange(field.key, e.target.value)}
+          onBlur={() => setTouched(true)}
+        />
+        {error && touched && <p className="mt-1 text-[11px] leading-5 text-red-500">{error}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className={span}>
+      <Field label={label} hint={field.hint}>
+        {control}
+      </Field>
+    </div>
   );
 }
 

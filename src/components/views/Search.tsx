@@ -4,6 +4,7 @@ import { useData } from "@/lib/store";
 import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
 import { Card, Icon, PageHeader, money } from "../ui";
+import { detailsSearchText } from "@/lib/item-fields";
 
 type Hit = { id: string; title: string; sub: string; href: string };
 type Group = { key: string; label: string; emoji: string; items: Hit[] };
@@ -31,7 +32,7 @@ export default function Search() {
     const hit = (s?: string) => !!s && s.toLowerCase().includes(query);
     const out: Group[] = [];
 
-    const t = tasks.filter((x) => hit(x.title) || hit(x.notes) || x.subtasks.some((s) => hit(s.t))).map<Hit>((x) => ({
+    const t = tasks.filter((x) => hit(x.title) || hit(x.notes) || hit(detailsSearchText(x.details)) || x.subtasks.some((s) => hit(s.t))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: [
@@ -45,7 +46,7 @@ export default function Search() {
     }));
     if (t.length) out.push({ key: "tasks", label: "کارها", emoji: "✅", items: t });
 
-    const n = notes.filter((x) => hit(x.title) || hit(x.body)).map<Hit>((x) => ({
+    const n = notes.filter((x) => hit(x.title) || hit(x.body) || hit(detailsSearchText(x.details))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: x.body.replace(/\s+/g, " ").slice(0, 70),
@@ -53,7 +54,7 @@ export default function Search() {
     }));
     if (n.length) out.push({ key: "notes", label: "یادداشت‌ها", emoji: "📝", items: n });
 
-    const s = shop.filter((x) => hit(x.title) || hit(x.store)).map<Hit>((x) => ({
+    const s = shop.filter((x) => hit(x.title) || hit(x.store) || hit(detailsSearchText(x.details))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: [x.store || "", x.price ? `${money(x.price)} تومان` : "", x.bought ? "✓ خریداری‌شده" : "در لیست"].filter(Boolean).join(" · "),
@@ -71,7 +72,7 @@ export default function Search() {
     }));
     if (d.length) out.push({ key: "debts", label: "قرض و بدهی", emoji: "💸", items: d });
 
-    const dt = dates.filter((x) => hit(x.title) || hit(x.notes)).map<Hit>((x) => ({
+    const dt = dates.filter((x) => hit(x.title) || hit(x.notes) || hit(detailsSearchText(x.details))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: formatJalali(x.date, { weekday: false }),
@@ -79,7 +80,7 @@ export default function Search() {
     }));
     if (dt.length) out.push({ key: "dates", label: "تاریخ‌های مهم", emoji: "📅", items: dt });
 
-    const v = vehicles.filter((x) => hit(x.name) || hit(x.brand) || hit(x.model) || hit(x.plate)).map<Hit>((x) => ({
+    const v = vehicles.filter((x) => hit(x.name) || hit(x.brand) || hit(x.model) || hit(x.plate) || hit(x.vin)).map<Hit>((x) => ({
       id: x.id,
       title: vehicleTitle(x),
       sub: [x.plate || "", x.color || "", x.year || ""].filter(Boolean).join(" · ") || "گاراژ",
@@ -87,7 +88,7 @@ export default function Search() {
     }));
     if (v.length) out.push({ key: "vehicles", label: "گاراژ", emoji: "🚗", items: v });
 
-    const lg = logs.filter((x) => hit(x.title) || hit(x.place)).map<Hit>((x) => ({
+    const lg = logs.filter((x) => hit(x.title) || hit(x.place) || hit(detailsSearchText(x.details))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: [x.place || "", formatJalali(x.date, { short: true }), x.cost ? `${money(x.cost)} تومان` : ""].filter(Boolean).join(" · "),
@@ -95,7 +96,7 @@ export default function Search() {
     }));
     if (lg.length) out.push({ key: "logs", label: "سوابق گاراژ", emoji: "🧰", items: lg });
 
-    const pe = periodic.filter((x) => hit(x.title)).map<Hit>((x) => ({
+    const pe = periodic.filter((x) => hit(x.title) || hit(detailsSearchText(x.details))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: [x.intervalKm ? `هر ${fa(x.intervalKm)} کیلومتر` : "", x.intervalDays ? `هر ${fa(x.intervalDays)} روز` : ""].filter(Boolean).join(" · ") || "سرویس دوره‌ای",
@@ -103,7 +104,7 @@ export default function Search() {
     }));
     if (pe.length) out.push({ key: "periodic", label: "سرویس‌های دوره‌ای", emoji: "🔁", items: pe });
 
-    const h = habits.filter((x) => hit(x.title)).map<Hit>((x) => ({
+    const h = habits.filter((x) => hit(x.title) || hit(detailsSearchText(x.details))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: `${fa(x.days.length)} روز ثبت‌شده`,
