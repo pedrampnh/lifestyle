@@ -49,7 +49,7 @@ export default function Calendar() {
       let iso = x.date;
       if (x.repeatYearly && !isLicenseTitle(x.title)) {
         const j = isoToJalali(x.date);
-        iso = jalaliToISO(cursor.y, j.jm, j.jd);
+        iso = jalaliToISO(cursor.y, j.jm, Math.min(j.jd, jalaliMonthLength(cursor.y, j.jm)));
       }
       get(iso).d++;
     });
@@ -95,7 +95,7 @@ export default function Calendar() {
   const dayDates = dates.filter((x) => {
     if (x.repeatYearly && !isLicenseTitle(x.title)) {
       const j = isoToJalali(x.date);
-      return jalaliToISO(cursor.y, j.jm, j.jd) === sel;
+      return jalaliToISO(cursor.y, j.jm, Math.min(j.jd, jalaliMonthLength(cursor.y, j.jm))) === sel;
     }
     return x.date === sel;
   });

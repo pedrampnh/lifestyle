@@ -828,7 +828,7 @@ const DATE_AREA: Record<DateCategory, AreaId> = {
 
 export type AreaCollection = "tasks" | "txns" | "dates" | "periodic" | "vehicles" | "logs" | "homeItems" | "bankCards" | "personalDocuments" | "habits" | "shop" | "notes";
 
-type AreaItemLike = { id: string; category?: string; vehicleId?: string | null; cardId?: string | null; areaTab?: string; title?: string };
+type AreaItemLike = { id: string; category?: string; vehicleId?: string | null; cardId?: string | null; areaTab?: string; title?: string; templateTitle?: string };
 
 /** بخش هر مورد: اول انتقال صریح کاربر، بعد قاعدهٔ پیش‌فرض همان نوع داده */
 export function areaOfItem(collection: AreaCollection, item: AreaItemLike, overrides: Record<string, string> = {}): AreaId {
@@ -844,12 +844,24 @@ export function areaOfItem(collection: AreaCollection, item: AreaItemLike, overr
       return "finance";
     case "personalDocuments":
       return "personal";
-    case "dates":
+    case "dates": {
       if (item.vehicleId) return "garage";
       if (item.cardId) return "finance";
+      const fromTab = item.areaTab ? AREAS.find((a) => a.templates.some((t) => t.id === item.areaTab))?.id : undefined;
+      if (fromTab) return fromTab;
       return DATE_AREA[item.category as DateCategory] ?? "personal";
-    case "periodic":
-      return item.vehicleId ? "garage" : "personal";
+    }
+    case "periodic": {
+      if (item.vehicleId) return "garage";
+      const fromTab = item.areaTab ? AREAS.find((a) => a.templates.some((t) => t.id === item.areaTab))?.id : undefined;
+      if (fromTab) return fromTab;
+      const needle = (item.templateTitle ?? item.title ?? "").trim();
+      if (needle) {
+        const fromTpl = AREAS.find((a) => a.id !== "garage" && a.templates.some((t) => t.items.some((ti) => ti.type === "periodic" && ti.title === needle)))?.id;
+        if (fromTpl) return fromTpl;
+      }
+      return "personal";
+    }
     case "tasks":
       if (item.cardId) return "finance";
       return CATEGORY_AREA[item.category ?? ""] ?? "personal";

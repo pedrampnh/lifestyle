@@ -323,7 +323,18 @@ export default function Money() {
                 >
                   {d.settled && <Icon name="check" className="h-3.5 w-3.5" />}
                 </button>
-                <div className="min-w-0 flex-1 cursor-pointer" onClick={() => setDedit(d)}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setDedit(d)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setDedit(d);
+                    }
+                  }}
+                  className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                >
                   <div className="text-sm font-bold">{d.person}</div>
                   <div className="text-xs text-muted">
                     {d.direction === "owed" ? "باید به من بدهد" : "باید به او بدهم"}

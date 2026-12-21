@@ -44,8 +44,8 @@ import { HomeItemsSection } from "./HomeView";
 import { BankCardsSection } from "./BankCards";
 import TemplatePicker from "./TemplatePicker";
 import { PersonalDocumentForm, PersonalDocumentsSection, type PersonalDocumentFormState } from "./PersonalDocuments";
-import { DetailsSummary, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
-import { G_DATES, G_EXTRA, G_MAIN, cleanDetails, getTemplateMeta, validateTemplateDetails } from "@/lib/item-fields";
+import { DetailsSummary, ItemDetailsSheet, UnifiedTemplateFields, type DetailExtraRow, type GroupExtra } from "../ItemFields";
+import { G_DATES, G_EXTRA, G_MAIN, G_MONEY, cleanDetails, getTemplateMeta, validateTemplateDetails } from "@/lib/item-fields";
 import { TaskForm } from "./Tasks";
 
 const dayDiff = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
@@ -136,6 +136,7 @@ function QuickAddForm({
   const [repeat, setRepeat] = useState<Repeat>("none");
   const [shopKind, setShopKind] = useState<"need" | "wish">("need");
   const [body, setBody] = useState("");
+  const [amount, setAmount] = useState<number | undefined>();
   const [photo, setPhoto] = useState<string | undefined>();
   const [validityYears, setValidityYears] = useState<number>(NEW_LICENSE_VALIDITY_YEARS);
   const [details, setDetails] = useState<Record<string, string>>({});
@@ -172,7 +173,7 @@ function QuickAddForm({
         const now = new Date().toISOString();
         const tag = areaTab && areaTab !== "all" ? areaTab : undefined;
         let id = "";
-        const detailsError = validateTemplateDetails(clean, details);
+        const detailsError = validateTemplateDetails(clean, details, { amount, date: due ?? todayISO(), due });
         if (detailsError) return toast(detailsError);
         switch (kind) {
           case "task":
@@ -185,6 +186,7 @@ function QuickAddForm({
               category: defaultDateCat(),
               repeatYearly: license ? false : repeatYearly,
               validityYears: license ? licenseValidityYears(validityYears) : undefined,
+              amount: getTemplateMeta(clean, defaultDateCat()).showAmount ? amount : undefined,
               photo,
               areaTab: tag,
             });
@@ -302,6 +304,17 @@ function QuickAddForm({
                     <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={repeatYearly} onChange={(e) => setRepeatYearly(e.target.checked)} />
                     هر سال تکرار شود
                   </label>
+                ),
+              });
+            }
+            if (meta.showAmount) {
+              extras.push({
+                key: "core:coreAmount",
+                group: G_MONEY,
+                node: (
+                  <Field label={meta.coreAmountLabel}>
+                    <NumInput value={amount} onChange={setAmount} suffix="تومان" />
+                  </Field>
                 ),
               });
             }
@@ -442,6 +455,12 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const [garageForm, setGarageForm] = useState<{ kind: "log" | "periodic" | "date"; vehicleId: string; mode?: "repair" | "other" } | null>(null);
   const [documentForm, setDocumentForm] = useState<PersonalDocumentFormState | null>(null);
   const [editEntity, setEditEntity] = useState<
+    | { kind: "task"; item: Task }
+    | { kind: "date"; item: ImportantDate }
+    | { kind: "periodic"; item: Periodic }
+    | null
+  >(null);
+  const [inspectEntity, setInspectEntity] = useState<
     | { kind: "task"; item: Task }
     | { kind: "date"; item: ImportantDate }
     | { kind: "periodic"; item: Periodic }
@@ -657,17 +676,30 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                 >
                   ✓
                 </button>
-                <div className="min-w-0 flex-1">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setInspectEntity({ kind: "task", item: t })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setInspectEntity({ kind: "task", item: t });
+                    }
+                  }}
+                  className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                >
                   <div className="truncate text-sm font-semibold">{t.title}</div>
                   <div className="text-[11px] text-muted">
                     {t.due ? `تا ${formatJalali(t.due)}` : "بدون مهلت"}
                     {t.cardId ? " • خودکار (کارت بانکی)" : ""}
                   </div>
-                  <DetailsSummary title={t.title} details={t.details} max={2} />
+                  <DetailsSummary title={t.templateTitle ?? t.title} details={t.details} max={2} />
                 </div>
-                <MoveSelect value={area.id} onMove={(to) => moveItem(t.id, to)} />
+                <div className="flex flex-wrap items-center justify-end gap-1">
+                  <MoveSelect value={area.id} onMove={(to) => moveItem(t.id, to)} />
                 <IconBtn name="edit" label={`ویرایش ${t.title}`} onClick={() => setEditEntity({ kind: "task", item: t })} />
                 <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این کار حذف شود؟") && removeItem("tasks", t.id)} />
+                </div>
               </div>
             ))}
             {!compactSections && doneCount > 0 && <p className="pt-1 text-[11px] text-muted">{fa(doneCount)} کار در این بخش انجام شده است.</p>}
@@ -683,20 +715,33 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               const yearly = d.repeatYearly && !license;
               const validity = licenseValidityYears(d.validityYears, LEGACY_LICENSE_VALIDITY_YEARS);
               return (
-                <div key={d.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+                <div key={d.id} className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-line px-3 py-2.5">
                   <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{d.cardId ? "💳" : "📅"}</div>
-                  <div className="min-w-0 flex-1">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setInspectEntity({ kind: "date", item: d })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setInspectEntity({ kind: "date", item: d });
+                      }
+                    }}
+                    className="min-w-[10rem] flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                  >
                     <div className="truncate text-sm font-semibold">{d.title}</div>
                     <div className="text-[11px] text-muted">
                       {formatJalali(d.date)} • <span className={n <= 14 ? "font-semibold text-red-500" : ""}>{dayLabel(n)}</span>
                       {yearly ? " • سالانه" : license ? ` • اعتبار ${fa(validity)} ساله` : ""}
                       {d.cardId ? " • خودکار" : ""}
                     </div>
-                    <DetailsSummary title={d.title} details={d.details} max={2} />
+                    <DetailsSummary title={d.templateTitle ?? d.title} details={d.details} max={2} />
                   </div>
-                  <MoveSelect value={area.id} onMove={(to) => moveItem(d.id, to)} />
-                  <IconBtn name="edit" label={`ویرایش ${d.title}`} onClick={() => setEditEntity({ kind: "date", item: d })} />
-                  <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("dates", d.id)} />
+                  <div className="flex flex-wrap items-center gap-1">
+                    <MoveSelect value={area.id} onMove={(to) => moveItem(d.id, to)} />
+                    <IconBtn name="edit" label={`ویرایش ${d.title}`} onClick={() => setEditEntity({ kind: "date", item: d })} />
+                    <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("dates", d.id)} />
+                  </div>
                 </div>
               );
             })}
@@ -710,28 +755,41 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               const next = p.lastDate && p.intervalDays ? addDays(p.lastDate, p.intervalDays) : null;
               const left = next ? dayDiff(today, next) : null;
               return (
-                <div key={p.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+                <div key={p.id} className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-line px-3 py-2.5">
                   <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{p.emoji ?? "🔁"}</div>
-                  <div className="min-w-0 flex-1">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setInspectEntity({ kind: "periodic", item: p })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setInspectEntity({ kind: "periodic", item: p });
+                      }
+                    }}
+                    className="min-w-[10rem] flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                  >
                     <div className="truncate text-sm font-semibold">{p.title}</div>
                     <div className={`text-[11px] ${left !== null && left < 0 ? "text-red-500" : "text-muted"}`}>
                       {next ? `سررسید: ${formatJalali(next)} (${dayLabel(left ?? 0)})` : "هنوز ثبت نشده"}
                     </div>
-                    <DetailsSummary title={p.title} details={p.details} max={2} />
+                    <DetailsSummary title={p.templateTitle ?? p.title} details={p.details} max={2} />
                   </div>
-                  <Btn
-                    v="soft"
-                    s="sm"
-                    onClick={() => {
-                      updateItem("periodic", p.id, { lastDate: today });
-                      toast("انجام شد و زمان بعدی تنظیم شد ✅");
-                    }}
-                  >
-                    ثبت امروز
-                  </Btn>
-                  <MoveSelect value={area.id} onMove={(to) => moveItem(p.id, to)} />
-                  <IconBtn name="edit" label={`ویرایش ${p.title}`} onClick={() => setEditEntity({ kind: "periodic", item: p })} />
-                  <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("periodic", p.id)} />
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Btn
+                      v="soft"
+                      s="sm"
+                      onClick={() => {
+                        updateItem("periodic", p.id, { lastDate: today });
+                        toast("انجام شد و زمان بعدی تنظیم شد ✅");
+                      }}
+                    >
+                      ثبت امروز
+                    </Btn>
+                    <MoveSelect value={area.id} onMove={(to) => moveItem(p.id, to)} />
+                    <IconBtn name="edit" label={`ویرایش ${p.title}`} onClick={() => setEditEntity({ kind: "periodic", item: p })} />
+                    <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("periodic", p.id)} />
+                  </div>
                 </div>
               );
             })}
@@ -753,7 +811,10 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                   >
                     {done ? "✓" : h.emoji}
                   </button>
-                  <div className="min-w-0 flex-1 truncate text-sm font-semibold">{h.title}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold">{h.title}</div>
+                    <DetailsSummary title={h.templateTitle ?? h.title} details={h.details} max={2} />
+                  </div>
                   <MoveSelect value={area.id} onMove={(to) => moveItem(h.id, to)} />
                   <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این عادت حذف شود؟") && removeItem("habits", h.id)} />
                 </div>
@@ -776,6 +837,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{s.title}</div>
                   <div className="text-[11px] text-muted">{s.kind === "need" ? "ضروری" : "آرزو"}</div>
+                  <DetailsSummary title={s.templateTitle ?? s.title} details={s.details} max={2} />
                 </div>
                 <MoveSelect value={area.id} onMove={(to) => moveItem(s.id, to)} />
                 <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این مورد حذف شود؟") && removeItem("shop", s.id)} />
@@ -833,6 +895,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     {n.title || "بدون عنوان"}
                   </div>
                   {n.body && <div className="line-clamp-2 text-[11.5px] leading-5 text-muted">{n.body}</div>}
+                  <DetailsSummary title={n.templateTitle ?? n.title} details={n.details} max={2} />
                 </div>
                 <MoveSelect value={area.id} onMove={(to) => moveItem(n.id, to)} />
                 <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادداشت حذف شود؟") && removeItem("notes", n.id)} />
@@ -1089,6 +1152,72 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
             onClose={() => setQuickAdd(null)}
           />
         )}
+      </Modal>
+
+      {/* نمایش خواندنی یکپارچهٔ جزئیات با ۴ گروه منطقی */}
+      <Modal
+        open={!!inspectEntity}
+        onClose={() => setInspectEntity(null)}
+        title={inspectEntity ? `جزئیات: ${inspectEntity.item.title}` : ""}
+      >
+        {inspectEntity?.kind === "date" && (() => {
+          const d = inspectEntity.item;
+          const m = getTemplateMeta(d.templateTitle ?? d.title, d.category);
+          const rows: DetailExtraRow[] = [
+            { key: "core-date", group: G_DATES, label: m.coreDateLabel, value: formatJalali(d.date) },
+            ...(d.amount ? [{ key: "core-amount", group: G_MONEY, label: m.coreAmountLabel, value: toman(d.amount) }] : []),
+          ];
+          return (
+            <ItemDetailsSheet
+              title={d.templateTitle ?? d.title}
+              details={d.details}
+              coreRows={rows}
+              photo={d.photo}
+              notes={d.notes}
+              onEdit={() => {
+                setInspectEntity(null);
+                setEditEntity({ kind: "date", item: d });
+              }}
+            />
+          );
+        })()}
+        {inspectEntity?.kind === "periodic" && (() => {
+          const p = inspectEntity.item;
+          const m = getTemplateMeta(p.templateTitle ?? p.title);
+          const rows: DetailExtraRow[] = [
+            ...(p.intervalDays ? [{ key: "core-days", group: G_DATES, label: m.coreIntervalDaysLabel, value: `${fa(p.intervalDays)} روز` }] : []),
+            ...(p.lastDate ? [{ key: "core-last", group: G_DATES, label: m.coreLastDateLabel, value: formatJalali(p.lastDate) }] : []),
+          ];
+          return (
+            <ItemDetailsSheet
+              title={p.templateTitle ?? p.title}
+              details={p.details}
+              coreRows={rows}
+              notes={p.notes}
+              onEdit={() => {
+                setInspectEntity(null);
+                setEditEntity({ kind: "periodic", item: p });
+              }}
+            />
+          );
+        })()}
+        {inspectEntity?.kind === "task" && (() => {
+          const t = inspectEntity.item;
+          const m = getTemplateMeta(t.templateTitle ?? t.title);
+          const rows: DetailExtraRow[] = t.due ? [{ key: "core-due", group: G_DATES, label: m.coreDueLabel, value: formatJalali(t.due) }] : [];
+          return (
+            <ItemDetailsSheet
+              title={t.templateTitle ?? t.title}
+              details={t.details}
+              coreRows={rows}
+              notes={t.notes}
+              onEdit={() => {
+                setInspectEntity(null);
+                setEditEntity({ kind: "task", item: t });
+              }}
+            />
+          );
+        })()}
       </Modal>
 
       {/* ویرایش یکپارچهٔ کار / یادآور / مورد دوره‌ای از داخل صفحهٔ بخش */}

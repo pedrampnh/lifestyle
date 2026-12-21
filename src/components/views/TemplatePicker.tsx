@@ -15,20 +15,12 @@ import {
   G_MONEY,
   cleanDetails,
   getTemplateMeta,
+  isRepeatableTemplateTitle,
   validateTemplateDetails,
   type ItemDetails,
 } from "@/lib/item-fields";
 
-/** نگاشت نوع آیتم الگو به کالکشن ذخیرهٔ آن برای ثبت فیلدهای اختصاصی */
-const DETAILS_COLLECTION = {
-  task: "tasks",
-  date: "dates",
-  periodic: "periodic",
-  habit: "habits",
-  shop: "shop",
-  note: "notes",
-  repair: "logs",
-} as const;
+
 
 /* پنجرهٔ واحد افزودن مورد
  * - همهٔ الگوهای یک بخش از همین‌جا در دسترس‌اند (چیپ‌های بالای پنجره)
@@ -179,39 +171,49 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   const [vehicleId, setVehicleId] = useState(() => (isGarage ? defaultVehicleId(preferredVehicleId) : ""));
   const vehicle = isGarage ? data.vehicles.find((v) => v.id === vehicleId) : undefined;
 
-  /* آیا این مورد قبلاً (با همین عنوان) در این بخش/خودرو ثبت شده است؟ */
-  const isAlreadyAdded = (it: AreaTemplateItem, vehId: string) => {
+  /* تعداد موارد ثبت‌شده با این الگو؛ الگوهای چندتایی (چک، وام، تولد، سیم‌کارت، تعمیر) قفل نمی‌شوند */
+  const existingCountOf = (it: AreaTemplateItem, vehId: string): number => {
     const ov = data.settings.areaOverrides;
     const inArea = (id: string, fallback: boolean) => (ov[id] ? ov[id] === area.id : fallback);
+    const matchTitle = (x: { title: string; templateTitle?: string }) => (x.templateTitle ?? x.title) === it.title;
     if (isGarage && it.type === "repair") {
-      return data.logs.some(
+      return data.logs.filter(
         (l) =>
           (vehId ? l.vehicleId === vehId || !l.vehicleId : !l.vehicleId) &&
-          (l.templateTitle ?? l.title) === it.title &&
+          matchTitle(l) &&
           (it.kind === "other" ? l.kind === "other" : l.kind !== "other"),
-      );
+      ).length;
     }
     if (isGarage && vehId) {
-      if (it.type === "periodic") return data.periodic.some((p) => p.vehicleId === vehId && p.title === it.title);
-      if (it.type === "date") return data.dates.some((d) => d.vehicleId === vehId && d.title === it.title);
+      if (it.type === "periodic") return data.periodic.filter((p) => p.vehicleId === vehId && matchTitle(p)).length;
+      if (it.type === "date") return data.dates.filter((d) => d.vehicleId === vehId && matchTitle(d)).length;
     }
     switch (it.type) {
       case "periodic":
-        return data.periodic.some((p) => !p.vehicleId && p.title === it.title && inArea(p.id, true));
+        return data.periodic.filter((p) => !p.vehicleId && matchTitle(p) && inArea(p.id, true)).length;
       case "date":
-        return data.dates.some((d) => !d.vehicleId && d.title === it.title && inArea(d.id, true));
+        return data.dates.filter((d) => !d.vehicleId && matchTitle(d) && inArea(d.id, true)).length;
       case "task":
-        return data.tasks.some((t) => !t.done && t.title === it.title && inArea(t.id, t.category === area.taskCategory));
+        return data.tasks.filter((t) => !t.done && matchTitle(t) && inArea(t.id, t.category === area.taskCategory)).length;
       case "habit":
-        return data.habits.some((h) => h.title === it.title);
+        return data.habits.filter((h) => matchTitle(h)).length;
       case "shop":
-        return data.shop.some((s) => !s.bought && s.title === it.title);
+        return data.shop.filter((s) => !s.bought && matchTitle(s)).length;
       case "note":
-        return data.notes.some((n) => n.title === it.title && inArea(n.id, true));
+        return data.notes.filter((n) => matchTitle(n) && inArea(n.id, true)).length;
       case "repair":
-        return false; // یک تعمیر می‌تواند چند بار تکرار شود
+        return 0;
     }
   };
+  const isAlreadyAdded = (it: AreaTemplateItem, vehId: string) => {
+    if (it.type === "repair" || isRepeatableTemplateTitle(it.title)) return false;
+    return existingCountOf(it, vehId) > 0;
+  };
+  const unused = (it: AreaTemplateItem, vehId: string) => {
+    void it; void vehId; return false;
+  };
+  void unused;
+  /* end isAlreadyAdded */
 
   // هیچ موردی به‌صورت پیش‌فرض انتخاب نمی‌شود؛ کاربر خودش انتخاب می‌کند.
   const [selected, setSelected] = useState<string[]>([]);
@@ -259,7 +261,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
     for (const { it, tab } of chosen) {
       const o = ovOf(itemKey(tab.id, it));
       const pickedTitle = (o.title ?? it.title).trim() || it.title;
-      const detailsError = validateTemplateDetails(pickedTitle, o.details);
+      const detailsError = validateTemplateDetails(it.title, o.details, { amount: o.amount ?? (it.type === "date" ? it.amount : undefined), date: o.date ?? today, cost: o.cost, price: o.price }, { skipUnedited: true });
       if (detailsError) return toast(`«${pickedTitle}»: ${detailsError}`);
     }
     for (const { it, tab } of chosen) {
@@ -277,6 +279,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             due: o.due,
             subtasks: [],
             areaTab: tab.id,
+            templateTitle: it.title,
+            details: cleanDetails(o.details),
           });
           break;
         case "date":
@@ -290,6 +294,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             amount: getTemplateMeta(title, it.category).showAmount ? o.amount ?? it.amount : undefined,
             vehicleId: vehicle ? vehicle.id : undefined,
             areaTab: tab.id,
+            templateTitle: it.title,
+            details: cleanDetails(o.details),
           });
           break;
         case "periodic":
@@ -307,6 +313,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
               lastDate: o.lastDate ?? today,
               lastKm: o.lastKm ?? vehicle.odometer,
               areaTab: tab.id,
+              templateTitle: it.title,
+              details: cleanDetails(o.details),
             });
           } else {
             id = addItem("periodic", {
@@ -315,11 +323,13 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
               intervalDays: o.intervalDays ?? it.intervalDays,
               lastDate: o.lastDate ?? today,
               areaTab: tab.id,
+              templateTitle: it.title,
+              details: cleanDetails(o.details),
             });
           }
           break;
         case "habit":
-          id = addItem("habits", { title, emoji: o.emoji ?? it.emoji, days: [], areaTab: tab.id });
+          id = addItem("habits", { title, emoji: o.emoji ?? it.emoji, days: [], areaTab: tab.id, templateTitle: it.title, details: cleanDetails(o.details) });
           break;
         case "shop":
           id = addItem("shop", {
@@ -330,10 +340,12 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             kind: (o.need ?? !!it.need) ? "need" : "wish",
             bought: false,
             areaTab: tab.id,
+            templateTitle: it.title,
+            details: cleanDetails(o.details),
           });
           break;
         case "note":
-          id = addItem("notes", { title, body: o.body ?? it.body, color: "default", pinned: false, updatedAt: now, areaTab: tab.id });
+          id = addItem("notes", { title, body: o.body ?? it.body, color: "default", pinned: false, updatedAt: now, areaTab: tab.id, templateTitle: it.title, details: cleanDetails(o.details) });
           break;
         case "repair": {
           const date = o.date ?? today;
@@ -348,6 +360,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             km: vehicle ? km : undefined,
             cost: o.cost,
             place: o.place?.trim() || undefined,
+            details: cleanDetails(o.details),
           });
           if (o.cost) {
             const txnId = addItem("txns", {
@@ -363,11 +376,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
           break;
         }
       }
-      if (id) {
-        const cd = cleanDetails(o.details);
-        if (cd) (updateItem as (k: string, id: string, patch: unknown) => void)(DETAILS_COLLECTION[it.type], id, { details: cd });
-        map[id] = area.id;
-      }
+      if (id) map[id] = area.id;
     }
     const added = Object.keys(map).length;
     if (added) setSettings({ areaOverrides: { ...getState().settings.areaOverrides, ...map } });
@@ -539,13 +548,13 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
                     </span>
                   </span>
                 </button>
-                {has && <Badge tone="green">افزوده‌شده</Badge>}
+                {has ? <Badge tone="green">افزوده‌شده</Badge> : existingCountOf(it, vehicleId) > 0 && <Badge tone="brand">{fa(existingCountOf(it, vehicleId))} ثبت‌شده</Badge>}
                 {!locked && (
                   <button
                     type="button"
                     onClick={() => openEditor(key)}
                     aria-expanded={isOpen}
-                    title={it.type === "date" ? "تنظیم تاریخ مناسبت" : "تنظیم جزئیات"}
+                    title={it.type === "date" ? getTemplateMeta(it.title, it.category).coreDateLabel : "تنظیم جزئیات"}
                     className={`flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${isOpen || tuned ? "border-brand bg-surface text-brand" : "border-line bg-surface text-muted hover:text-brand"}`}
                   >
                     <Icon name={it.type === "date" ? "calendar" : "edit"} className="h-3.5 w-3.5" />

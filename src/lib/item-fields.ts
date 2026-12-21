@@ -957,6 +957,34 @@ const PERIODIC_LABELS: Record<string, { lastDate: string; interval: string }> = 
   [norm("تمدید اشتراک باشگاه")]: { lastDate: "تاریخ آخرین تمدید اشتراک", interval: "مدت اشتراک (روز)" },
 };
 
+/** الگوهایی که کاربر معمولاً چند نمونه از آن‌ها می‌سازد (مثل چند چک، چند وام، چند تولد) */
+export const REPEATABLE_TEMPLATE_TITLES = new Set(
+  [
+    "تولد",
+    "تولد دوست",
+    "سررسید چک پرداختی",
+    "سررسید چک دریافتی",
+    "موعد پرداخت بدهی",
+    "پرداخت قسط وام",
+    "پایان قرارداد اجاره",
+    "تمدید شارژ و بستهٔ سیم‌کارت",
+    "تمدید اشتراک سرویس‌های دیجیتال",
+    "ارسال گزارش هفتگی",
+    "زمان آزمون / امتحان",
+  ].map(norm),
+);
+
+export function isRepeatableTemplateTitle(title: string | undefined | null): boolean {
+  return !!title && REPEATABLE_TEMPLATE_TITLES.has(norm(title));
+}
+
+/** تعیین بازهٔ مناسب سال شمسی برای فیلدهای تاریخ (تولد ← ۱۳۱۰، صدور/شروع ← ۱۳۵۰) */
+export function fieldYearRange(field: Pick<ItemField, "key">): "default" | "birth" | "wide" {
+  if (/birth/i.test(field.key)) return "birth";
+  if (/issue|start|quit|first|last|final|test/i.test(field.key)) return "wide";
+  return "default";
+}
+
 /** آیا عنوان فعلی یک الگوی شناخته‌شده است؟ */
 export function hasTemplateSchema(title: string | undefined | null): boolean {
   if (!title) return false;
@@ -1236,12 +1264,31 @@ export function cleanDetails(details?: ItemDetails | null, preserveUnknown?: Ite
   return Object.keys(out).length ? out : undefined;
 }
 
-/** اعتبارسنجی کامل مقادیر فیلدهای یک عنوان؛ در صورت خطا پیام فارسی برمی‌گرداند. */
-export function validateTemplateDetails(title: string | undefined | null, details?: ItemDetails | null): string | null {
-  if (!title || !details) return null;
-  const values = details;
+/** اعتبارسنجی کامل مقادیر فیلدهای یک عنوان؛ فیلدهای اجباریِ متصل به ستون هسته‌ای (`bind`) هم با coreValues کنترل می‌شوند. */
+export function validateTemplateDetails(
+  title: string | undefined | null,
+  details?: ItemDetails | null,
+  coreValues?: CorePatch,
+  opts?: { skipUnedited?: boolean },
+): string | null {
+  if (!title) return null;
+  if (opts?.skipUnedited && !details) return null;
+  const values = details ?? {};
   for (const field of fieldsForTitle(title)) {
-    if (field.bind || (field.show && !field.show(values))) continue;
+    if (field.show && !field.show(values)) continue;
+    if (field.bind) {
+      if (field.required && coreValues) {
+        const missing =
+          (field.bind === "coreAmount" && (coreValues.amount === undefined || coreValues.amount <= 0)) ||
+          (field.bind === "coreCost" && (coreValues.cost === undefined || coreValues.cost <= 0)) ||
+          (field.bind === "corePrice" && (coreValues.price === undefined || coreValues.price <= 0)) ||
+          (field.bind === "coreDate" && !coreValues.date) ||
+          (field.bind === "coreDue" && !coreValues.due) ||
+          (field.bind === "corePlace" && !coreValues.place?.trim());
+        if (missing) return `«${field.label}» را وارد کن.`;
+      }
+      continue;
+    }
     const raw = (values[field.key] ?? "").toString().trim();
     const otherRaw = field.other ? (values[`${field.key}Other`] ?? "").toString().trim() : "";
     if (field.required && !raw) return `«${field.label}» را وارد کن.`;
@@ -1264,7 +1311,11 @@ export function detailsSearchText(details?: ItemDetails | null): string {
 export function formatFieldValue(field: ItemField, value: string): string {
   if (!value) return "";
   if (field.kind === "date") return formatJalali(value, { short: true });
-  if (field.kind === "number") return `${fa(Number(value) || value)}${field.suffix ? ` ${field.suffix}` : ""}`;
+  if (field.kind === "number") {
+    const num = Number(toLatinDigits(value).replace(/,/g, ""));
+    const formatted = Number.isFinite(num) && (field.suffix === "تومان" || Math.abs(num) >= 1000) ? num.toLocaleString("en-US") : Number.isFinite(num) ? String(num) : value;
+    return `${fa(formatted)}${field.suffix ? ` ${field.suffix}` : ""}`;
+  }
   if (field.kind === "checkbox") return value === "1" || value === "true" ? "بله" : "";
   return value;
 }
@@ -1278,8 +1329,12 @@ export function detailsSummary(title: string, details?: ItemDetails | null, max 
     const value = hydrated.details[field.key];
     if (!value) continue;
     const shown = formatFieldValue(field, value);
+    const extraChip = field.kind === "chips" && field.other ? hydrated.details[`${field.key}Other`]?.trim() : "";
     if (shown) {
-      out.push(`${field.label}: ${value === "سایر" && hydrated.details[`${field.key}Other`] ? hydrated.details[`${field.key}Other`] : shown}`);
+      const text = value === "سایر" && hydrated.details[`${field.key}Other`] ? hydrated.details[`${field.key}Other`] : extraChip ? `${shown}، ${extraChip}` : shown;
+      out.push(`${field.label}: ${text}`);
+    } else if (extraChip) {
+      out.push(`${field.label}: ${extraChip}`);
     }
     if (out.length >= max) return out;
   }

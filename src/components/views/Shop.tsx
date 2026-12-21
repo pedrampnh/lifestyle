@@ -4,6 +4,7 @@ import { addItem, buyItem, removeItem, updateItem, useData, type Priority, type 
 import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, Empty, Fab, Field, Form, Icon, Modal, NumInput, PageHeader, PRIORITY, Segmented, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import { safeHttpUrl } from "@/lib/validators";
 import {
   G_EXTRA,
   G_MAIN,
@@ -16,8 +17,9 @@ import {
 } from "@/lib/item-fields";
 
 function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need" | "wish"; onClose: () => void }) {
+  const schemaKey = initial?.templateTitle ?? initial?.title;
   const hydrated = useMemo(
-    () => hydrateTemplateData(initial?.title, initial?.details, { price: initial?.price, store: initial?.store }),
+    () => hydrateTemplateData(schemaKey, initial?.details, { price: initial?.price, store: initial?.store }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -32,14 +34,15 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
     kind: initial?.kind ?? kind,
   });
   const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
-  const meta = getTemplateMeta(f.title);
+  const resolvedSchemaTitle = initial?.templateTitle ?? (getTemplateMeta(f.title).matched ? f.title : undefined);
+  const meta = getTemplateMeta(resolvedSchemaTitle ?? f.title);
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const save = () => {
     if (!f.title.trim()) return;
     const detailsError = validateTemplateDetails(f.title, details);
     if (detailsError) return toast(detailsError);
-    const data = { ...f, title: f.title.trim(), qty: f.qty || 1, details: cleanDetails(details, preservedUnknown) };
+    const data = { ...f, title: f.title.trim(), templateTitle: meta.matched ? resolvedSchemaTitle ?? f.title.trim() : undefined, qty: f.qty || 1, details: cleanDetails(details, preservedUnknown) };
     if (initial) {
       updateItem("shop", initial.id, data);
       if (initial.txnId) {
@@ -291,7 +294,18 @@ export default function Shop() {
               >
                 {s.bought && <Icon name="check" className="h-3.5 w-3.5" />}
               </button>
-              <div className="min-w-0 flex-1 cursor-pointer" onClick={() => setEdit(s)}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setEdit(s)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setEdit(s);
+                  }
+                }}
+                className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              >
                 <div className={`flex items-center gap-2 text-sm font-medium ${s.bought ? "text-muted line-through" : ""}`}>
                   <span className={`h-2 w-2 shrink-0 rounded-full ${PRIORITY[s.priority].dot}`} />
                   <span className="truncate">{s.title}</span>
@@ -307,8 +321,8 @@ export default function Shop() {
                 {s.price ? <div className="text-sm font-bold">{money(s.price * s.qty)}</div> : <div className="text-xs text-muted">—</div>}
                 <div className="text-[10px] text-muted">تومان</div>
               </div>
-              {s.link && (
-                <a href={s.link} target="_blank" rel="noreferrer" className="text-xs text-brand" aria-label="لینک">
+              {safeHttpUrl(s.link) && (
+                <a href={safeHttpUrl(s.link)} target="_blank" rel="noreferrer" className="text-xs text-brand" aria-label="لینک">
                   🔗
                 </a>
               )}

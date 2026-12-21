@@ -1,4 +1,5 @@
 import { dateDaysLeft, periodicInfo, type Data } from "./store";
+import { areaOfItem } from "./areas";
 import { diffDays, fa, relativeDays, todayISO } from "./jalali";
 import { vehicleTitle } from "./vehicles";
 
@@ -34,7 +35,7 @@ export function computeAlerts(d: Data, today = todayISO()): AlertItem[] {
       emoji: p.emoji || "🔧",
       title: `${p.title}${v ? ` · ${vehicleTitle(v)}` : ""}`,
       detail: parts.join(" · ") || "نزدیک موعد",
-      route: v ? "/cars" : "/periodic",
+      route: v ? "/area/garage" : `/area/${areaOfItem("periodic", p, d.settings.areaOverrides)}`,
       rank: info.status === "overdue" ? 0 : 4,
     });
   });
@@ -48,7 +49,15 @@ export function computeAlerts(d: Data, today = todayISO()): AlertItem[] {
       emoji: x.documentId ? "🗂️" : x.cardId ? "💳" : "📅",
       title: x.title,
       detail: days < 0 ? `منقضی شده (${relativeDays(x.date, today)})` : days === 0 ? "امروز سررسید است" : `${fa(days)} روز تا سررسید`,
-      route: x.documentId ? "/area/personal" : x.cardId ? "/area/finance" : x.vehicleId ? "/area/garage" : "/dates",
+      route: x.documentId
+        ? "/area/personal"
+        : x.cardId
+          ? "/area/finance"
+          : x.vehicleId
+            ? "/area/garage"
+            : ["insurance", "inspection", "bill", "installment"].includes(x.category)
+              ? `/area/${areaOfItem("dates", x, d.settings.areaOverrides)}`
+              : "/dates",
       rank: days < 0 ? 0 : days <= 7 ? 2 : 5,
     });
   });

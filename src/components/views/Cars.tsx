@@ -12,6 +12,7 @@ import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, 
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
 import { GarageHero, CarSilhouette } from "./GarageHero";
+import { safeHttpUrl } from "@/lib/validators";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
 import {
   G_DATES,
@@ -357,8 +358,8 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
         <div className="flex items-center justify-between gap-2">
           {vehicle.photoProvider === "ai" ? (
             <span className="text-[11px] text-muted">ساخته‌شده با هوش مصنوعی</span>
-          ) : vehicle.photoProvider === "commons" || vehicle.photoSource ? (
-            <a href={vehicle.photoSource} target="_blank" rel="noreferrer" className="text-[11px] text-brand">
+          ) : (vehicle.photoProvider === "commons" || vehicle.photoSource) && safeHttpUrl(vehicle.photoSource) ? (
+            <a href={safeHttpUrl(vehicle.photoSource)} target="_blank" rel="noreferrer" className="text-[11px] text-brand">
               {vehicle.photoSource?.includes("wikipedia.org") ? "عکس واقعی از ویکی‌پدیا" : "عکس واقعی از ویکی‌مدیا"}
             </a>
           ) : (

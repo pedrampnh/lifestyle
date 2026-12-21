@@ -6,7 +6,7 @@ import { isLicenseTitle, licenseValidityYears, LEGACY_LICENSE_VALIDITY_YEARS, NE
 import { addJalaliMonths, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, PhotoField, confirmDelete, inputCls, toast, toman } from "../ui";
-import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
+import { DetailsSummary, ItemDetailsSheet, LegacyExtraFields, UnifiedTemplateFields, type DetailExtraRow, type GroupExtra } from "../ItemFields";
 import {
   G_DATES,
   G_EXTRA,
@@ -56,9 +56,10 @@ export function DateForm({
   const fallback = allowed[0];
   const initialCat = initial?.category ?? tpl?.category ?? fallback;
   const initialTitle = initial?.title ?? tpl?.title ?? "";
+  const schemaKey = initial?.templateTitle ?? tpl?.title ?? initialTitle;
   const hydrated = useMemo(
     () =>
-      hydrateTemplateData(initialTitle, initial?.details, {
+      hydrateTemplateData(schemaKey, initial?.details, {
         amount: initial?.amount,
         date: initial?.date,
       }),
@@ -78,18 +79,23 @@ export function DateForm({
     photo: initial?.photo,
   });
   const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
-  const meta = getTemplateMeta(f.title, f.category);
+  const resolvedSchemaTitle = initial?.templateTitle ?? (tpl?.title || (getTemplateMeta(f.title, f.category).matched ? f.title : undefined));
+  const meta = getTemplateMeta(resolvedSchemaTitle ?? f.title, f.category);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const license = isLicenseTitle(f.title);
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const save = () => {
     if (!f.title.trim() || !f.date) return;
-    const detailsError = validateTemplateDetails(f.title, details);
+    const detailsError = validateTemplateDetails(meta.matched ? resolvedSchemaTitle ?? f.title : f.title, details, {
+      amount: f.amount,
+      date: f.date,
+    });
     if (detailsError) return toast(detailsError);
     const data = {
       ...f,
       date: f.date,
       title: f.title.trim(),
+      templateTitle: meta.matched ? resolvedSchemaTitle ?? f.title.trim() : undefined,
       vehicleId: meta.showVehicle ? f.vehicleId || null : null,
       repeatYearly: license ? false : meta.showRepeatYearly ? f.repeatYearly : false,
       validityYears: license ? licenseValidityYears(f.validityYears) : undefined,
@@ -116,8 +122,17 @@ export function DateForm({
     </Btn>
   );
 
-  // حالت الگو: فرم یکپارچه و دقیقاً ساخته‌شده از فیلدهای همان الگو (بدون فیلد عمومی تکراری/بی‌ربط)
-  if (meta.matched) {
+  const titleInput = (
+    <Field label="عنوان">
+      <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={vehicleId ? "مثلاً بیمه شخص ثالث" : "مثلاً تولد مریم"} />
+    </Field>
+  );
+
+  // ریشهٔ مشترک Form تا هنگام تایپ عنوان الگو فوکوس فیلد عنوان نپرد
+  return (
+    <Form onSubmit={save} extra={extraBtn}>
+      {titleInput}
+      {meta.matched ? (() => {
     const coreDateNode = (
       <Field label={meta.coreDateLabel} hint={meta.coreDateHint}>
         <DateInput value={f.date} onChange={(d) => set("date", d)} />
@@ -199,10 +214,7 @@ export function DateForm({
     });
 
     return (
-      <Form onSubmit={save} extra={extraBtn}>
-        <Field label="عنوان">
-          <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
-        </Field>
+      <>
         <UnifiedTemplateFields
           fields={meta.fields}
           values={details}
@@ -211,16 +223,10 @@ export function DateForm({
           extras={extras}
         />
         <LegacyExtraFields entries={hydrated.extraLegacy} />
-      </Form>
+      </>
     );
-  }
-
-  // حالت سفارشی (خارج از الگوها): همان فرم عمومی قبلی بدون تغییر
-  return (
-    <Form onSubmit={save} extra={extraBtn}>
-      <Field label="عنوان">
-        <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={vehicleId ? "مثلاً بیمه شخص ثالث" : "مثلاً تولد مریم"} />
-      </Field>
+  })() : (
+    <>
       <Field label="دسته‌بندی">
         <div className="flex flex-wrap gap-1.5">
           {allowed.map((c) => (
@@ -273,6 +279,8 @@ export function DateForm({
       </Field>
       <PhotoField value={f.photo} onChange={(photo) => set("photo", photo)} />
       <LegacyExtraFields entries={hydrated.extraLegacy} />
+    </>
+  )}
     </Form>
   );
 }
@@ -281,6 +289,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
   const all = useData("dates");
   const vehicles = useData("vehicles");
   const [edit, setEdit] = useState<{ item?: ImportantDate; tpl?: Tpl } | undefined>();
+  const [inspect, setInspect] = useState<ImportantDate | undefined>();
   const [tplOpen, setTplOpen] = useState(false);
   const [pickQuery, setPickQuery] = useState("");
   const today = todayISO();
@@ -317,7 +326,18 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
             <Card key={d.id} className="!p-3">
               <div className="flex items-center gap-3">
                 {d.photo ? <img src={d.photo} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" /> : <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface2 text-2xl">{cat.emoji}</div>}
-                <div className="min-w-0 flex-1">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setInspect(d)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setInspect(d);
+                    }
+                  }}
+                  className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                >
                   <div className="truncate text-sm font-bold">{d.title}</div>
                   <div className="text-xs text-muted">
                     {formatJalali(date)} {yearly && "· 🔁 سالانه"}{license ? ` · اعتبار ${fa(renewalYears)} ساله` : ""}
@@ -325,7 +345,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
                     {d.amount ? ` · ${toman(d.amount)}` : ""}
                   </div>
                   {d.notes && <div className="mt-0.5 truncate text-[11px] text-muted">{d.notes}</div>}
-                  <DetailsSummary title={d.title} details={d.details} max={3} />
+                  <DetailsSummary title={d.templateTitle ?? d.title} details={d.details} max={3} />
                 </div>
                 <div className="flex flex-col items-end gap-1">
                   <Badge tone={tone}>{days < 0 ? `منقضی شده (${relativeDays(date)})` : days === 0 ? "امروز!" : `${fa(days)} روز مانده`}</Badge>
@@ -408,6 +428,30 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
             <Icon name="plus" className="h-4 w-4" /> ثبت دستی مورد
           </button>
         </div>
+      </Modal>
+      <Modal open={!!inspect} onClose={() => setInspect(undefined)} title={inspect ? `جزئیات: ${inspect.title}` : ""}>
+        {inspect && (() => {
+          const m = getTemplateMeta(inspect.templateTitle ?? inspect.title, inspect.category);
+          const rows: DetailExtraRow[] = [
+            { key: "core-date", group: G_DATES, label: m.coreDateLabel, value: formatJalali(inspect.date) },
+            ...(inspect.amount ? [{ key: "core-amount", group: G_MONEY, label: m.coreAmountLabel, value: toman(inspect.amount) }] : []),
+          ];
+          return (
+            <ItemDetailsSheet
+              title={inspect.templateTitle ?? inspect.title}
+              subtitle={inspect.title !== (inspect.templateTitle ?? inspect.title) ? inspect.title : undefined}
+              details={inspect.details}
+              coreRows={rows}
+              photo={inspect.photo}
+              notes={inspect.notes}
+              onEdit={() => {
+                const target = inspect;
+                setInspect(undefined);
+                setEdit({ item: target });
+              }}
+            />
+          );
+        })()}
       </Modal>
       <Modal open={!!edit} onClose={() => setEdit(undefined)} title={edit?.item ? "ویرایش" : vehicleId ? "سند / تاریخ خودرو" : "مناسبت جدید"}>
         {edit && (

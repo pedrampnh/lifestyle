@@ -105,7 +105,7 @@ export function IconBtn({ name, label, onClick, danger, className = "" }: { name
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-surface2 ${danger ? "hover:text-red-500" : "hover:text-ink"} ${className}`}
+      className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-surface2 ${danger ? "hover:text-red-500" : "hover:text-ink"} ${className}`}
     >
       <Icon name={name} className="h-[18px] w-[18px]" />
     </button>
@@ -311,16 +311,19 @@ export function PhotoField({ value, onChange, label = "عکس سند (اختیا
 }
 
 /* ---------- مودال / شیت ---------- */
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Modal({ open, onClose, title, children, confirmClose }: { open: boolean; onClose: () => void; title: string; children: ReactNode; confirmClose?: boolean }) {
+  const requestClose = () => {
+    if (confirmClose && typeof window !== "undefined" && !window.confirm("تغییرات ذخیره نشده‌اند؛ پنجره بسته شود؟")) return;
+    onClose();
+  };
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const titleId = useId();
-  useOverlayBack(open, onClose);
-  // onClose در هر رندر والد عوض می‌شود؛ با ref از اجرای دوبارهٔ افکت و پرش فوکوس جلوگیری می‌کنیم
-  const onCloseRef = useRef(onClose);
+  useOverlayBack(open, requestClose);
+  const onCloseRef = useRef(requestClose);
   useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
+    onCloseRef.current = requestClose;
+  });
   useEffect(() => {
     if (!open) return;
     previousFocus.current = document.activeElement as HTMLElement;
@@ -364,7 +367,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center">
-      <div aria-hidden className="anim-fade absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={onClose} />
+      <div aria-hidden className="anim-fade absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={requestClose} />
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -375,7 +378,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 id={titleId} className="font-bold">{title}</h2>
-          <IconBtn name="x" label="بستن" onClick={onClose} />
+          <IconBtn name="x" label="بستن" onClick={requestClose} />
         </div>
         <div className="safe-b overflow-y-auto px-5 py-4">{children}</div>
       </div>
@@ -499,20 +502,15 @@ export function Drawer({
 export const inputCls =
   "w-full rounded-xl border border-line bg-surface2 px-3 py-2.5 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20";
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+  const labelId = useId();
   return (
-    <label
-      className="block"
-      onClick={(e) => {
-        // لمس عنوانِ فیلد فقط باید به ورودی فوکوس بدهد. اگر اولین کنترلِ داخل فیلد «دکمه» باشد
-        // (گزینه‌های اولویت/تکرار، یا حذفِ زیرکار)، مرورگر همان دکمه را کلیک می‌کرد و مقدار ناخواسته عوض می‌شد.
-        if ((e.target as Element).closest("button, a, input, select, textarea")) return;
-        if (e.currentTarget.querySelector("button, input, select, textarea") instanceof HTMLButtonElement) e.preventDefault();
-      }}
-    >
-      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+    <div role="group" aria-labelledby={labelId} className="block">
+      <span id={labelId} className="mb-1 block text-xs font-medium text-muted">
+        {label}
+      </span>
       {children}
       {hint && <span className="mt-1 block text-[11px] text-muted">{hint}</span>}
-    </label>
+    </div>
   );
 }
 export function Form({ onSubmit, children, submitLabel = "ذخیره", extra }: { onSubmit: () => void; children: ReactNode; submitLabel?: string; extra?: ReactNode }) {
@@ -606,11 +604,23 @@ export function NumInput({ value, onChange, placeholder, suffix, money = true, r
   );
 }
 
-export function DateInput({ value, onChange, clearable }: { value: string | undefined; onChange: (v: string | undefined) => void; clearable?: boolean }) {
+export function DateInput({
+  value,
+  onChange,
+  clearable,
+  yearRange = "default",
+}: {
+  value: string | undefined;
+  onChange: (v: string | undefined) => void;
+  clearable?: boolean;
+  yearRange?: "default" | "birth" | "wide";
+}) {
   const today = isoToJalali(todayISO());
   const cur = value ? isoToJalali(value) : null;
+  const minY = yearRange === "birth" ? 1310 : yearRange === "wide" ? 1350 : today.jy - 6;
+  const maxY = yearRange === "birth" ? today.jy + 1 : yearRange === "wide" ? today.jy + 15 : today.jy + 12;
   const years: number[] = [];
-  for (let y = today.jy - 6; y <= today.jy + 12; y++) years.push(y);
+  for (let y = minY; y <= maxY; y++) years.push(y);
   if (cur && !years.includes(cur.jy)) years.push(cur.jy);
   years.sort((a, b) => a - b);
   const set = (part: "jy" | "jm" | "jd", v: number) => {

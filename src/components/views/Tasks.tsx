@@ -106,8 +106,9 @@ function TaskForm({
   defaults?: Partial<Omit<Task, "id" | "createdAt">>;
 }) {
   const categories = useStore((s) => s.settings.taskCategories);
+  const schemaKey = initial?.templateTitle ?? initial?.title ?? defaults?.title;
   const hydrated = useMemo(
-    () => hydrateTemplateData(initial?.title ?? defaults?.title, initial?.details, { due: initial?.due ?? defaults?.due, time: initial?.time ?? defaults?.time }),
+    () => hydrateTemplateData(schemaKey, initial?.details, { due: initial?.due ?? defaults?.due, time: initial?.time ?? defaults?.time }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -118,7 +119,8 @@ function TaskForm({
   );
   const [sub, setSub] = useState("");
   const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
-  const meta = getTemplateMeta(f.title);
+  const resolvedSchemaTitle = initial?.templateTitle ?? (getTemplateMeta(f.title).matched ? f.title : undefined);
+  const meta = getTemplateMeta(resolvedSchemaTitle ?? f.title);
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const addSub = () => {
@@ -133,6 +135,7 @@ function TaskForm({
     const data = {
       ...f,
       title: f.title.trim(),
+      templateTitle: meta.matched ? resolvedSchemaTitle ?? f.title.trim() : undefined,
       time: meta.showTime || !meta.matched ? f.time || undefined : undefined,
       details: cleanDetails(details, preservedUnknown),
     };

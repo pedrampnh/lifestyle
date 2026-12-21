@@ -4,6 +4,7 @@ import type { Vehicle } from "@/lib/store";
 import { colorHex, vehicleTitle } from "@/lib/vehicles";
 import { fa } from "@/lib/jalali";
 import { Icon, money } from "../ui";
+import { safeHttpUrl } from "@/lib/validators";
 import { useGenerating } from "@/lib/garage-image";
 
 /* سیلوئت ساده‌ی خودرو که با رنگ همان ماشین پر می‌شود؛ وقتی عکسی پیدا نشود نشان داده می‌شود */
@@ -154,9 +155,9 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
         </div>
       </div>
 
-      {hasPhoto && v.photoProvider === "commons" && v.photoSource ? (
+      {hasPhoto && v.photoProvider === "commons" && safeHttpUrl(v.photoSource) ? (
         <a
-          href={v.photoSource}
+          href={safeHttpUrl(v.photoSource)}
           target="_blank"
           rel="noreferrer"
           className="absolute bottom-1 left-3 text-[9px] text-white/40 transition hover:text-white/80"

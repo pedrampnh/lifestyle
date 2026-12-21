@@ -103,8 +103,21 @@ export function isValidPlate(input: string): boolean {
   if (!s) return false;
   const d = s.replace(/\D/g, "");
   const letters = s.replace(/[0-9]/g, "");
-  // قالب رایج: ۱۲ ب ۳۴۵ - ایران ۶۷ ← ۷ رقم + یک حرف فارسی
-  return d.length >= 7 && d.length <= 8 && letters.length >= 1 && letters.length <= 2;
+  // قالب رایج: ۱۲ ب ۳۴۵ - ایران ۶۷ (حرف ۳نویسه‌ای «الف» هم مجاز است) یا پلاک ۸ رقمی موتور
+  if (d.length === 8 && letters.length === 0) return true;
+  return d.length >= 7 && d.length <= 8 && letters.length >= 1 && letters.length <= 3;
+}
+
+/** اعتبارسنجی آدرس وب؛ فقط پروتکل http/https مجاز است تا از تزریق javascript: جلوگیری شود. */
+export function safeHttpUrl(raw?: string | null): string | undefined {
+  const s = String(raw ?? "").trim();
+  if (!s) return undefined;
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /* ---------- ایمیل و نام لاتین ---------- */

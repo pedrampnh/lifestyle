@@ -15,7 +15,8 @@ import {
 } from "@/lib/personal-documents";
 import { diffDays, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, PhotoField, confirmDelete, inputCls, toast } from "../ui";
-import { GroupHeading, LegacyExtraFields } from "../ItemFields";
+import { GroupHeading, ItemDetailsSheet, LegacyExtraFields, type DetailExtraRow } from "../ItemFields";
+import { Modal } from "../ui";
 import { validationError, type ValidationKind } from "@/lib/validators";
 
 const AREA_TAB = "personal-documents" as const;
@@ -37,6 +38,7 @@ export function PersonalDocumentsSection({
   const documents = useData("personalDocuments")
     .filter((document) => document.areaTab === AREA_TAB)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const [inspectDoc, setInspectDoc] = useState<PersonalDocument | null>(null);
   const today = todayISO();
   const shown = compact ? documents.slice(0, 3) : documents;
 
@@ -83,7 +85,18 @@ export function PersonalDocumentsSection({
                   <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl bg-surface2 text-2xl">
                     {document.photo ? <img src={document.photo} alt="" className="h-full w-full object-cover" /> : type.emoji}
                   </div>
-                  <div className="min-w-0 flex-1">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setInspectDoc(document)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setInspectDoc(document);
+                      }
+                    }}
+                    className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                  >
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h3 className="truncate text-sm font-bold">{document.title}</h3>
                       {days !== undefined && (
@@ -126,6 +139,43 @@ export function PersonalDocumentsSection({
           })}
         </div>
       )}
+      <Modal open={!!inspectDoc} onClose={() => setInspectDoc(null)} title={inspectDoc ? `جزئیات سند: ${inspectDoc.title}` : ""}>
+        {inspectDoc && (() => {
+          const t = getPersonalDocumentType(inspectDoc.kind);
+          const h = hydratePersonalDocument(inspectDoc);
+          const rows: DetailExtraRow[] = t.fields
+            .map((f) => {
+              const raw = h.fields[f.key]?.trim();
+              const txt = raw === "سایر" && h.fields[`${f.key}Other`]?.trim() ? h.fields[`${f.key}Other`].trim() : raw;
+              if (!txt) return null;
+              return {
+                key: f.key,
+                group: (f.group ?? "اطلاعات اصلی") as import("@/lib/item-fields").FieldGroup,
+                label: f.label,
+                value: f.type === "date" ? formatJalali(txt, { short: true }) : txt,
+                copyValue: f.type === "nationalCode" || f.type === "latin" || f.dir === "ltr" ? txt : undefined,
+                dir: f.dir,
+              };
+            })
+            .filter(Boolean) as DetailExtraRow[];
+          if (h.issueDate) rows.push({ key: "doc-issue", group: "تاریخ‌ها و یادآوری", label: docIssueDateLabel(inspectDoc.kind).replace(" (اختیاری)", ""), value: formatJalali(h.issueDate) });
+          if (inspectDoc.expiryDate) rows.push({ key: "doc-exp", group: "تاریخ‌ها و یادآوری", label: docExpiryDateLabel(inspectDoc.kind).replace(" (اختیاری)", ""), value: formatJalali(inspectDoc.expiryDate) });
+          return (
+            <ItemDetailsSheet
+              title={inspectDoc.title}
+              coreRows={rows}
+              legacyEntries={h.extraLegacy}
+              photo={inspectDoc.photo}
+              notes={inspectDoc.notes}
+              onEdit={() => {
+                const target = inspectDoc;
+                setInspectDoc(null);
+                onEdit(target);
+              }}
+            />
+          );
+        })()}
+      </Modal>
       {compact && documents.length > shown.length && onOpenAll && (
         <button type="button" onClick={onOpenAll} className="w-full rounded-xl bg-surface2 px-3 py-2 text-xs font-semibold text-brand hover:underline">
           مشاهدهٔ همهٔ {fa(documents.length)} سند ←
@@ -171,8 +221,13 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
     }
     for (const field of type.fields) {
       const value = (fields[field.key] ?? "").trim();
+      const otherRaw = field.other ? (fields[`${field.key}Other`] ?? "").trim() : "";
       if (field.required && !value) {
         toast(`«${field.label}» را وارد کن`);
+        return;
+      }
+      if (field.other && value === "سایر" && field.required && !otherRaw) {
+        toast(`مقدار «سایر» برای «${field.label}» را بنویس`);
         return;
       }
       const validatedKinds: string[] = ["nationalCode", "mobile", "postalCode", "sheba", "cardNo", "latin"];
@@ -288,7 +343,7 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
                   <DocField key={field.key} field={field} value={fields[field.key] ?? ""} all={fields} onChange={setField} />
                 ))}
                 <Field label={docIssueDateLabel(kind)}>
-                  <DateInput value={issueDate} onChange={setIssueDate} clearable />
+                  <DateInput value={issueDate} onChange={setIssueDate} yearRange="wide" clearable />
                 </Field>
                 <Field label={docExpiryDateLabel(kind)} hint="با وارد کردن این تاریخ، یادآور خودکار ساخته می‌شود.">
                   <DateInput value={expiryDate} onChange={setExpiryDate} clearable />
@@ -341,7 +396,7 @@ function DocField({
   let control: ReactNode;
 
   if (field.type === "date") {
-    control = <DateInput value={value || undefined} onChange={(v) => onChange(field.key, v)} clearable />;
+    control = <DateInput value={value || undefined} onChange={(v) => onChange(field.key, v)} yearRange={field.key === "birthDate" ? "birth" : "wide"} clearable />;
   } else if (field.type === "textarea") {
     control = (
       <textarea rows={2} className={inputCls} value={value} placeholder={field.placeholder} onChange={(e) => onChange(field.key, e.target.value)} />

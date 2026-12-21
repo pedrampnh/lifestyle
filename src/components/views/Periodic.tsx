@@ -89,13 +89,15 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
   });
   const vehicles = useData("vehicles");
   const v = vehicles.find((x) => x.id === vehicleId);
+  const schemaKey = initial?.templateTitle ?? initial?.title;
   const hydrated = useMemo(
-    () => hydrateTemplateData(initial?.title, initial?.details),
+    () => hydrateTemplateData(schemaKey, initial?.details),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
-  const meta = getTemplateMeta(f.title);
+  const resolvedSchemaTitle = initial?.templateTitle ?? (getTemplateMeta(f.title).matched ? f.title : undefined);
+  const meta = getTemplateMeta(resolvedSchemaTitle ?? f.title);
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, val: (typeof f)[K]) => setF((s) => ({ ...s, [k]: val }));
   const save = () => {
@@ -106,6 +108,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
     const data = {
       ...f,
       title: f.title.trim(),
+      templateTitle: meta.matched ? resolvedSchemaTitle ?? f.title.trim() : undefined,
       vehicleId,
       lastKm: vehicleId ? (f.lastKm ?? v?.odometer) : undefined,
       details: cleanDetails(details, preservedUnknown),

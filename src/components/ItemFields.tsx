@@ -1,10 +1,11 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { DateInput, Field, NumInput, inputCls } from "./ui";
+import { Btn, DateInput, Field, Icon, NumInput, inputCls, toast } from "./ui";
 import {
   FIELD_GROUPS,
   G_EXTRA,
   G_MAIN,
+  fieldYearRange,
   formatFieldValue,
   hydrateTemplateData,
   visibleFields,
@@ -138,7 +139,7 @@ export function ItemFieldControl({
     );
   }
   if (field.kind === "date") {
-    return <DateInput value={value || undefined} onChange={(v) => set(v ?? "")} clearable />;
+    return <DateInput value={value || undefined} onChange={(v) => set(v ?? "")} yearRange={fieldYearRange(field)} clearable />;
   }
   if (field.kind === "textarea") {
     return (
@@ -253,19 +254,7 @@ export function ItemFieldControl({
         placeholder={field.placeholder}
         dir={field.dir}
         inputMode={field.inputMode}
-        maxLength={
-          field.kind === "nationalCode" || field.kind === "postalCode"
-            ? 10
-            : field.kind === "sayad"
-              ? 16
-              : field.kind === "vin"
-                ? 17
-                : field.key === "last4"
-                  ? 4
-                  : field.max && field.max > 6 && (field.key === "billId" || field.key === "payId" || field.key === "taxId")
-                    ? field.max
-                    : undefined
-        }
+        maxLength={field.kind === "vin" ? 17 : field.key === "last4" ? 4 : undefined}
         onChange={(e) => set(e.target.value)}
         onBlur={() => setTouched(true)}
       />
@@ -329,6 +318,134 @@ export function DetailsSummary({
           <span className="font-medium text-muted/90">{r.label}:</span> {r.text}
         </div>
       ))}
+    </div>
+  );
+}
+
+const COPYABLE_KINDS = new Set(["nationalCode", "sheba", "cardNo", "mobile", "postalCode", "sayad", "vin", "plate"]);
+const COPYABLE_KEY = /No$|Code$|Id$|Serial$|serial|billId|payId|taxId|phone|account|iban|sheba|imei/i;
+
+export type DetailExtraRow = {
+  key: string;
+  group: FieldGroup;
+  label: string;
+  value: string;
+  copyValue?: string;
+  dir?: "ltr" | "rtl";
+};
+
+/** نمای خواندنی یکپارچهٔ جزئیات آیتم با دقیقاً همان ۴ گروه منطقی فرم ساخت و ویرایش + کپی سریع کدها */
+export function ItemDetailsSheet({
+  title,
+  subtitle,
+  details,
+  coreRows = [],
+  legacyEntries = [],
+  photo,
+  notes,
+  onEdit,
+}: {
+  title: string;
+  subtitle?: string;
+  details?: ItemDetails | null;
+  coreRows?: DetailExtraRow[];
+  legacyEntries?: { key: string; label: string; value: string }[];
+  photo?: string;
+  notes?: string;
+  onEdit?: () => void;
+}) {
+  const hydrated = hydrateTemplateData(title, details);
+  const fields = visibleFields(title, hydrated.details);
+  const buckets = new Map<FieldGroup, DetailExtraRow[]>();
+  const push = (g: FieldGroup, row: DetailExtraRow) => {
+    const arr = buckets.get(g) ?? [];
+    arr.push(row);
+    buckets.set(g, arr);
+  };
+
+  for (const r of coreRows) push(r.group, r);
+
+  for (const f of fields) {
+    const raw = hydrated.details[f.key];
+    if (!raw) continue;
+    const other = f.other ? hydrated.details[`${f.key}Other`]?.trim() : "";
+    const text = raw === "سایر" && other ? other : other && f.kind === "chips" ? `${formatFieldValue(f, raw)}، ${other}` : formatFieldValue(f, raw);
+    if (!text) continue;
+    const canCopy = COPYABLE_KINDS.has(f.kind) || COPYABLE_KEY.test(f.key);
+    push(f.group ?? G_MAIN, {
+      key: f.key,
+      group: f.group ?? G_MAIN,
+      label: f.label,
+      value: text,
+      copyValue: canCopy ? raw : undefined,
+      dir: f.dir,
+    });
+  }
+
+  if (notes?.trim()) {
+    push(G_EXTRA, { key: "core-notes", group: G_EXTRA, label: "یادداشت", value: notes.trim() });
+  }
+
+  const copy = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`«${label}» کپی شد ✅`);
+    } catch {
+      toast("کپی در حافظه انجام نشد");
+    }
+  };
+
+  const nonEmpty = FIELD_GROUPS.map((g) => ({ group: g, rows: buckets.get(g) ?? [] })).filter((x) => x.rows.length > 0);
+
+  return (
+    <div className="space-y-4">
+      {(subtitle || photo) && (
+        <div className="flex items-center gap-3 rounded-2xl bg-surface2/70 p-3">
+          {photo && <img src={photo} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover" />}
+          <div className="min-w-0 flex-1">
+            <div className="font-extrabold">{title}</div>
+            {subtitle && <div className="mt-0.5 text-xs text-muted">{subtitle}</div>}
+          </div>
+        </div>
+      )}
+
+      {nonEmpty.map(({ group, rows }) => (
+        <div key={group} className="space-y-2">
+          <GroupHeading title={group} />
+          <div className="divide-y divide-line/60 rounded-2xl border border-line bg-surface2/40 px-3">
+            {rows.map((r) => (
+              <div key={r.key} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                <span className="shrink-0 text-muted">{r.label}</span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span dir={r.dir} className={`truncate font-semibold ${r.dir === "ltr" ? "font-mono" : ""}`}>
+                    {r.value}
+                  </span>
+                  {r.copyValue && (
+                    <button
+                      type="button"
+                      onClick={() => void copy(r.copyValue!, r.label)}
+                      aria-label={`کپی ${r.label}`}
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-surface text-muted transition hover:text-brand"
+                    >
+                      <Icon name="copy" className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+
+      <LegacyExtraFields entries={[...hydrated.extraLegacy, ...legacyEntries]} />
+
+      {onEdit && (
+        <div className="pt-1">
+          <Btn onClick={onEdit} className="w-full">
+            <Icon name="edit" className="h-4 w-4" /> ویرایش این مورد
+          </Btn>
+        </div>
+      )}
     </div>
   );
 }

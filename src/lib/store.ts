@@ -27,6 +27,8 @@ export type Task = {
   cardId?: string | null;
   /** تب/الگوی مرتبط در صفحهٔ بخش زندگی (برای دسته‌بندی یکپارچه) */
   areaTab?: string;
+  /** عنوان الگوی اصلی برای حفظ فیلدهای اختصاصی حتی پس از تغییر عنوان */
+  templateTitle?: string;
   /** مقادیر فیلدهای اختصاصی همان الگو (همه به‌صورت رشته؛ سازگار با نسخه‌های قبلی) */
   details?: ItemDetails;
   createdAt: string;
@@ -71,6 +73,7 @@ export type Periodic = {
   lastKm?: number;
   notes?: string;
   areaTab?: string;
+  templateTitle?: string;
   /** مشخصات اختصاصی سرویس/مورد دوره‌ای */
   details?: ItemDetails;
   createdAt: string;
@@ -115,6 +118,7 @@ export type ImportantDate = {
   /** اعتبار گواهینامه؛ موارد جدید ۵ و موارد قدیمی ۱۰ سال */
   validityYears?: number;
   areaTab?: string;
+  templateTitle?: string;
   /** مشخصات اختصاصی الگو (شماره بیمه‌نامه، کد ملی، شناسه قبض و…) */
   details?: ItemDetails;
   createdAt: string;
@@ -134,11 +138,12 @@ export type ShopItem = {
   /** شناسهٔ تراکنش مالی مرتبط با خرید */
   txnId?: string;
   areaTab?: string;
+  templateTitle?: string;
   /** مشخصات اختصاصی الگوی خرید */
   details?: ItemDetails;
   createdAt: string;
 };
-export type Habit = { id: string; title: string; emoji: string; days: string[]; areaTab?: string; details?: ItemDetails; createdAt: string };
+export type Habit = { id: string; title: string; emoji: string; days: string[]; areaTab?: string; templateTitle?: string; details?: ItemDetails; createdAt: string };
 export type Txn = {
   id: string;
   type: "income" | "expense";
@@ -158,7 +163,7 @@ export type Debt = {
   settled: boolean;
   createdAt: string;
 };
-export type Note = { id: string; title: string; body: string; color: string; pinned: boolean; areaTab?: string; details?: ItemDetails; createdAt: string; updatedAt: string };
+export type Note = { id: string; title: string; body: string; color: string; pinned: boolean; areaTab?: string; templateTitle?: string; details?: ItemDetails; createdAt: string; updatedAt: string };
 export type BankCard = {
   id: string;
   /** نام بانک (مثلاً ملت، ملی ایران، سامان…) */
@@ -536,9 +541,19 @@ export function buyItem(id: string, bought: boolean, price?: number) {
   });
 }
 
-export function exportData(): string {
+export function exportData(opts?: { includeCvv?: boolean }): string {
   const out: Record<string, unknown> = { app: "zendegi-yar", version: 1, exportedAt: new Date().toISOString() };
-  DATA_KEYS.forEach((k) => (out[k] = state[k]));
+  DATA_KEYS.forEach((k) => {
+    if (k === "bankCards" && !opts?.includeCvv) {
+      out[k] = state.bankCards.map((c) => {
+        if (!c.cvv) return c;
+        const { cvv: _omit, ...rest } = c;
+        return rest;
+      });
+    } else {
+      out[k] = state[k];
+    }
+  });
   return JSON.stringify(out);
 }
 /* ---------- بازیابی با اعتبارسنجی ---------- */
@@ -582,11 +597,19 @@ function migrateLegacyPersonalDocuments(out: Record<string, unknown>) {
     const documentId = `document-${date.id}`;
     if (ids.has(documentId)) continue;
     ids.add(documentId);
+    const preservedFields: Record<string, string> = {};
+    if (date.details) {
+      for (const [dk, dv] of Object.entries(date.details)) {
+        const clean = String(dv ?? "").trim();
+        if (clean) preservedFields[dk] = clean;
+      }
+    }
+    if (date.amount && !preservedFields.amount) preservedFields.amount = String(date.amount);
     additions.push({
       id: documentId,
       kind,
       title,
-      fields: {},
+      fields: preservedFields,
       photo: date.photo,
       notes: date.notes,
       expiryDate: date.date,
@@ -674,7 +697,16 @@ export function importData(raw: string | Record<string, unknown>) {
     patch.settings = { ...defaultSettings, ...obj.settings };
   }
   if (!Object.keys(patch).length) throw new Error("هیچ داده‌ی معتبری در فایل پیدا نشد");
-  setState(patch as Partial<Data>);
+  const normalized = normalizeData({ ...state, ...patch } as Record<string, unknown>);
+  const normalizedPatch: Partial<Data> = {};
+  for (const k of Object.keys(patch) as (keyof Data)[]) {
+    (normalizedPatch as Record<string, unknown>)[k] = normalized[k];
+  }
+  if (normalized.personalDocuments.length > (Array.isArray(patch.personalDocuments) ? patch.personalDocuments.length : state.personalDocuments.length)) {
+    normalizedPatch.personalDocuments = normalized.personalDocuments;
+    normalizedPatch.dates = normalized.dates;
+  }
+  setState(normalizedPatch);
 }
 
 export function wipeAll() {

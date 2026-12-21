@@ -38,6 +38,7 @@ export default function SettingsView() {
   const total = useStore((s) => COUNT_KEYS.reduce((n, k) => n + (s[k] as unknown[]).length, 0));
   const { canInstall, install, online, standalone } = usePwa();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [includeCvvInBackup, setIncludeCvvInBackup] = useState(false);
 
   useEffect(() => {
     if (!intentSection) {
@@ -79,7 +80,7 @@ export default function SettingsView() {
   };
 
   const download = () => {
-    const blob = new Blob([exportData()], { type: "application/json" });
+    const blob = new Blob([exportData({ includeCvv: includeCvvInBackup })], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -186,6 +187,10 @@ export default function SettingsView() {
       </Section>
 
       <Section title="پشتیبان‌گیری" desc={settings.lastBackup ? `آخرین پشتیبان: ${formatJalali(settings.lastBackup.slice(0, 10))}` : "هنوز پشتیبانی گرفته نشده است. داده‌ها فقط روی همین دستگاه ذخیره‌اند."}>
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface2 px-3 py-2 text-xs text-muted">
+          <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={includeCvvInBackup} onChange={(e) => setIncludeCvvInBackup(e.target.checked)} />
+          شامل شدن کد CVV2 کارت‌های بانکی در فایل پشتیبان (پیش‌فرض: برای امنیت حذف می‌شود)
+        </label>
         <div className="grid grid-cols-2 gap-2">
           <Btn v="soft" onClick={download}>⬇️ دریافت فایل پشتیبان</Btn>
           <Btn v="ghost" onClick={() => fileRef.current?.click()}>⬆️ بازیابی از فایل</Btn>

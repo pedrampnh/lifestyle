@@ -5,6 +5,8 @@ import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
 import { Card, Icon, PageHeader, money } from "../ui";
 import { detailsSearchText } from "@/lib/item-fields";
+import { areaOfItem } from "@/lib/areas";
+import { useStore } from "@/lib/store";
 
 type Hit = { id: string; title: string; sub: string; href: string };
 type Group = { key: string; label: string; emoji: string; items: Hit[] };
@@ -23,6 +25,10 @@ export default function Search() {
   const periodic = useData("periodic");
   const habits = useData("habits");
   const txns = useData("txns");
+  const personalDocuments = useData("personalDocuments");
+  const bankCards = useData("bankCards");
+  const homeItems = useData("homeItems");
+  const overrides = useStore((s) => s.settings.areaOverrides);
 
   const query = q.trim().toLowerCase();
   const today = todayISO();
@@ -72,11 +78,17 @@ export default function Search() {
     }));
     if (d.length) out.push({ key: "debts", label: "قرض و بدهی", emoji: "💸", items: d });
 
-    const dt = dates.filter((x) => hit(x.title) || hit(x.notes) || hit(detailsSearchText(x.details))).map<Hit>((x) => ({
+    const dt = dates.filter((x) => !x.documentId && (hit(x.title) || hit(x.notes) || hit(detailsSearchText(x.details)))).map<Hit>((x) => ({
       id: x.id,
       title: x.title,
       sub: formatJalali(x.date, { weekday: false }),
-      href: "#/dates",
+      href: x.vehicleId
+        ? "#/area/garage"
+        : x.cardId
+          ? "#/area/finance"
+          : ["insurance", "inspection", "bill", "installment"].includes(x.category)
+            ? `#/area/${areaOfItem("dates", x, overrides)}`
+            : "#/dates",
     }));
     if (dt.length) out.push({ key: "dates", label: "تاریخ‌های مهم", emoji: "📅", items: dt });
 
@@ -84,7 +96,7 @@ export default function Search() {
       id: x.id,
       title: vehicleTitle(x),
       sub: [x.plate || "", x.color || "", x.year || ""].filter(Boolean).join(" · ") || "گاراژ",
-      href: "#/cars",
+      href: "#/area/garage",
     }));
     if (v.length) out.push({ key: "vehicles", label: "گاراژ", emoji: "🚗", items: v });
 
@@ -92,7 +104,7 @@ export default function Search() {
       id: x.id,
       title: x.title,
       sub: [x.place || "", formatJalali(x.date, { short: true }), x.cost ? `${money(x.cost)} تومان` : ""].filter(Boolean).join(" · "),
-      href: "#/cars",
+      href: "#/area/garage",
     }));
     if (lg.length) out.push({ key: "logs", label: "سوابق گاراژ", emoji: "🧰", items: lg });
 
@@ -100,7 +112,7 @@ export default function Search() {
       id: x.id,
       title: x.title,
       sub: [x.intervalKm ? `هر ${fa(x.intervalKm)} کیلومتر` : "", x.intervalDays ? `هر ${fa(x.intervalDays)} روز` : ""].filter(Boolean).join(" · ") || "سرویس دوره‌ای",
-      href: "#/periodic",
+      href: x.vehicleId ? "#/area/garage" : `#/area/${areaOfItem("periodic", x, overrides)}`,
     }));
     if (pe.length) out.push({ key: "periodic", label: "سرویس‌های دوره‌ای", emoji: "🔁", items: pe });
 
@@ -120,8 +132,32 @@ export default function Search() {
     }));
     if (tr.length) out.push({ key: "txns", label: "تراکنش‌ها", emoji: "📊", items: tr });
 
+    const pd = personalDocuments.filter((x) => hit(x.title) || hit(x.notes) || hit(detailsSearchText(x.fields))).map<Hit>((x) => ({
+      id: x.id,
+      title: x.title,
+      sub: x.expiryDate ? `انقضا: ${formatJalali(x.expiryDate, { short: true })}` : "سند شخصی",
+      href: "#/area/personal",
+    }));
+    if (pd.length) out.push({ key: "personalDocuments", label: "اسناد و مدارک", emoji: "🪪", items: pd });
+
+    const bc = bankCards.filter((x) => hit(x.bank) || hit(x.label) || hit(x.holder) || hit(x.cardNumber.slice(-4))).map<Hit>((x) => ({
+      id: x.id,
+      title: `بانک ${x.bank}${x.label ? ` (${x.label})` : ""}`,
+      sub: `•••• ${x.cardNumber.slice(-4)}`,
+      href: "#/area/finance",
+    }));
+    if (bc.length) out.push({ key: "bankCards", label: "کارت‌های بانکی", emoji: "💳", items: bc });
+
+    const hi = homeItems.filter((x) => hit(x.name) || hit(x.kind) || hit(x.brand) || hit(x.location)).map<Hit>((x) => ({
+      id: x.id,
+      title: x.name,
+      sub: [x.kind, x.brand, x.location].filter(Boolean).join(" · "),
+      href: "#/area/home",
+    }));
+    if (hi.length) out.push({ key: "homeItems", label: "وسایل خانه", emoji: "🏠", items: hi });
+
     return out;
-  }, [query, tasks, notes, shop, debts, dates, vehicles, logs, periodic, habits, txns, today]);
+  }, [query, tasks, notes, shop, debts, dates, vehicles, logs, periodic, habits, txns, personalDocuments, bankCards, homeItems, overrides, today]);
 
   const total = groups.reduce((s, g) => s + g.items.length, 0);
 
