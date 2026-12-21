@@ -715,7 +715,7 @@ export function BankCardsSection({
               <Icon name="plus" className="h-4 w-4" /> افزودن
             </Btn>
           ) : (
-            <Btn onClick={() => setEdit("new")}>
+            <Btn className="whitespace-nowrap" onClick={() => setEdit("new")}>
               <Icon name="plus" className="h-4 w-4" /> ثبت کارت جدید
             </Btn>
           )}

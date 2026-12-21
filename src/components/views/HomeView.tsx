@@ -211,9 +211,9 @@ export function HomeItemsSection({ compact = false }: { compact?: boolean } = {}
       )}
 
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-extrabold">وسایل و بخش‌های خانه</h2>
-        <Btn s="sm" v="soft" onClick={() => setEdit("new")}>
-          <Icon name="plus" className="h-4 w-4" /> افزودن وسیله
+        <h2 className="min-w-0 text-base font-extrabold">وسایل و بخش‌های خانه</h2>
+        <Btn s="sm" v="soft" className="shrink-0 whitespace-nowrap" aria-label="افزودن وسیله" onClick={() => setEdit("new")}>
+          <Icon name="plus" className="h-4 w-4" /> افزودن<span className="hidden sm:inline"> وسیله</span>
         </Btn>
       </div>
 
@@ -264,11 +264,12 @@ export function HomeItemsSection({ compact = false }: { compact?: boolean } = {}
                 {h.notes && <p className="mt-2 line-clamp-3 text-xs leading-6 text-muted">{h.notes}</p>}
 
                 {s && (
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-xs text-muted">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-muted">
                     <span>آخرین سرویس: {h.lastServiceDate ? formatJalali(h.lastServiceDate) : "ثبت نشده"}</span>
                     <Btn
                       v="soft"
                       s="sm"
+                      className="whitespace-nowrap"
                       onClick={() => {
                         updateItem("homeItems", h.id, { lastServiceDate: today });
                         toast("سرویس امروز ثبت شد ✅");

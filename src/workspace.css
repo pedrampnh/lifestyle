@@ -217,6 +217,8 @@
 .area-row { padding: 10px 2px; }
 .area-row + .area-row { border-top: 1px solid var(--line); }
 .row-actions { gap: 3px; flex-wrap: wrap; justify-content: end; }
+.move-select { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 9rem; }
+.move-caption { display: none; }
 .area-row .text-\[11px\] { font-size: 12px; margin-top: 3px; }
 .area-row div.truncate { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .area-row [role="button"]:hover { color: var(--brand); }
@@ -394,20 +396,49 @@
   .agenda-empty { display: grid; grid-template-columns: 52px 1fr; gap: 8px; font-size: 14px; padding: 14px; }
   .agenda-empty img { grid-row: span 2; width: 50px; }
   .agenda-empty button { justify-self: start; margin: 0; min-height: 37px; padding: 4px 12px; }
-  .app-tabs { gap: 16px; }
-  .app-tabs button { font-size: 13px; }
+  .app-tabs {
+    gap: 18px;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter) calc(var(--gutter) + 10px);
+    padding-bottom: 2px;
+    scroll-padding-inline: var(--gutter);
+    scroll-snap-type: x proximity;
+    -webkit-mask-image: linear-gradient(to left, #000 0, #000 calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to left, #000 0, #000 calc(100% - 22px), transparent 100%);
+  }
+  .app-tabs button { font-size: 13px; scroll-snap-align: start; }
   .quick-option { flex-direction: column; min-height: 86px; font-size: 13px; }
   .inner-page { padding-top: 8px; }
+  .workspace:has(.fab) .canvas { padding-bottom: calc(154px + env(safe-area-inset-bottom)); }
   .area-intro { gap: 12px; margin-block: 0 6px; }
   .area-intro img { width: 68px; height: 68px; }
   .area-intro .icon-action { display: none; }
   .area-section { padding: 15px; }
-  .area-row { flex-wrap: wrap; }
-  .area-row .row-actions { width: 100%; }
-  .row-actions select { margin-left: auto; }
-  .area-row .row-actions button:first-child { margin-left: auto; }
-  .area-row .row-actions button + select { margin-left: 0; }
+  .area-row { flex-wrap: wrap; row-gap: 2px; }
+  .area-row > .row-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 2px;
+    margin-top: 2px;
+    padding-top: 5px;
+    border-top: 1px solid var(--line);
+  }
+  .area-row > .row-actions > :first-child { margin-inline-end: auto; }
+  .area-row .move-select { flex: 1 1 auto; max-width: 12rem; }
+  .area-row .move-caption { display: inline-block; flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .area-row > .row-actions > button ~ .move-select .move-caption { display: none; }
+  .area-row .move-select select { width: 100%; min-height: 40px; padding-inline: 8px; }
+  .area-row .row-actions > button.grid { width: 40px; height: 40px; }
+  .area-row .row-actions > button.inline-flex { width: auto; min-height: 36px; padding-inline: 10px; }
   .agenda-check::after { inset: -9px; }
+}
+@media (max-width: 359px) {
+  .area-row .move-caption { display: none; }
+  .area-grid { gap: 8px; }
+  .area-link { padding-inline: 10px; }
+  .area-art { height: 46px; }
+  .area-link p { font-size: 11px; }
 }
 @media (max-width: 374px) {
   .area-grid { gap: 9px; }

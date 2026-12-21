@@ -300,9 +300,9 @@ export default function Shop() {
                 }}
                 className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
               >
-                <div className={`flex items-center gap-2 text-sm font-medium ${s.bought ? "text-muted line-through" : ""}`}>
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${PRIORITY[s.priority].dot}`} />
-                  <span className="truncate">{s.title}</span>
+                <div className={`flex items-start gap-2 text-sm font-medium ${s.bought ? "text-muted line-through" : ""}`}>
+                  <span className={`mt-2 h-2 w-2 shrink-0 rounded-full ${PRIORITY[s.priority].dot}`} />
+                  <span className="line-clamp-2 min-w-0 flex-1">{s.title}</span>
                   {s.qty > 1 && <Badge>×{fa(s.qty)}</Badge>}
                 </div>
                 <div className="mt-0.5 line-clamp-2 text-xs text-muted">

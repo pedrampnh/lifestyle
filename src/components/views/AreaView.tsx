@@ -60,18 +60,21 @@ function moveItem(id: string, to: AreaId) {
 
 function MoveSelect({ value, onMove }: { value: AreaId; onMove: (to: AreaId) => void }) {
   return (
-    <select
-      aria-label="انتقال به بخش دیگر"
-      value={value}
-      onChange={(e) => onMove(e.target.value as AreaId)}
-      className="min-h-9 max-w-[8.5rem] truncate rounded-lg border border-line bg-surface px-2 py-1 text-xs text-muted"
-    >
-      {AREAS.map((a) => (
-        <option key={a.id} value={a.id}>
-          {a.label}
-        </option>
-      ))}
-    </select>
+    <label className="move-select">
+      <span className="move-caption" aria-hidden="true">انتقال</span>
+      <select
+        aria-label="انتقال به بخش دیگر"
+        value={value}
+        onChange={(e) => onMove(e.target.value as AreaId)}
+        className="min-h-9 min-w-0 flex-1 truncate rounded-lg border border-line bg-surface px-2 py-1 text-xs text-muted"
+      >
+        {AREAS.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -220,7 +223,7 @@ function QuickAddForm({
               type="button"
               aria-pressed={kind === k.v}
               onClick={() => setKind(k.v)}
-              className={`min-h-9 rounded-lg border px-3 py-1 text-[13px] font-medium transition ${kind === k.v ? "border-brand bg-brand-soft text-brand" : "border-line text-muted"}`}
+              className={`min-h-10 rounded-lg border px-3 py-1 text-[13px] font-medium transition ${kind === k.v ? "border-brand bg-brand-soft text-brand" : "border-line text-muted"}`}
             >
               {k.label}
             </button>

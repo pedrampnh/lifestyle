@@ -108,7 +108,7 @@ export default function Notes() {
         <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         <input aria-label="جستجو در یادداشت‌ها" className={`${inputCls} !pr-9`} placeholder="جستجو در یادداشت‌ها…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div className="columns-1 gap-3 min-[360px]:columns-2 md:columns-3">
+      <div className="notes-grid columns-1 gap-3 min-[480px]:columns-2 md:columns-3">
         {list.map((n) => (
           <button key={n.id} onClick={() => setEdit(n)} className={`mb-3 block w-full break-inside-avoid rounded-2xl border p-3 text-right ${COLORS[n.color] ?? COLORS.default}`}>
             <span className="flex items-start justify-between gap-1">

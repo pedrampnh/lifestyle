@@ -49,10 +49,10 @@ function BoardCard({
       onClick={() => onEdit(t)}
       className={`cursor-grab rounded-xl border border-line bg-surface p-3 shadow-sm transition hover:border-brand/40 active:cursor-grabbing ${
         dragging ? "opacity-40" : ""
-      } ${t.done ? "opacity-75" : ""}`}
+      }`}
     >
       <button type="button" aria-label={`ویرایش ${t.title}`} onClick={e => { e.stopPropagation(); onEdit(t); }}
-        className="line-clamp-3 min-h-8 w-full text-right text-sm font-semibold leading-6">{t.title}</button>
+        className={`line-clamp-3 min-h-8 w-full text-right text-sm font-semibold leading-6 ${t.done ? "text-muted line-through" : ""}`}>{t.title}</button>
       <div className="mt-1.5 flex flex-wrap gap-1">
         {t.due && (
           <Badge tone={overdue ? "red" : t.due === today ? "brand" : "gray"}>
@@ -140,7 +140,7 @@ export default function Kanban() {
           <Icon name="board" className="h-3.5 w-3.5" />
           {fa(openCount)} کار باز
         </span>
-        <span className={`rounded-full px-2.5 py-1 ${overdueCount ? "bg-red-500/10 font-bold text-red-500" : "bg-surface2"}`}>
+        <span className={`rounded-full px-2.5 py-1 ${overdueCount ? "bg-red-500/10 font-bold text-red-700 dark:text-red-300" : "bg-surface2"}`}>
           {fa(overdueCount)} عقب‌افتاده
         </span>
         <span className="mr-auto hidden text-[11px] text-muted sm:block">برای افزودن، از + روی هر ستون استفاده کن</span>

@@ -124,7 +124,7 @@ export default function Habits() {
                 </div>
                 <IconBtn name="edit" label={`ویرایش ${h.title}`} onClick={() => setEdit(h)} />
               </div>
-              <div className="mt-3 grid grid-cols-7 gap-1.5">
+              <div className="mt-3 grid grid-cols-7 gap-1 sm:gap-2">
                 {week.map((d) => {
                   const on = h.days.includes(d);
                   return (
@@ -133,7 +133,7 @@ export default function Habits() {
                       onClick={() => toggleHabitDay(h.id, d)}
                       aria-label={`${h.title}، ${formatJalali(d, { weekday: true })}`}
                       aria-pressed={on}
-                      className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] transition active:scale-90 ${d === today ? "ring-2 ring-brand/50" : ""} ${on ? "bg-emerald-700 text-white" : "bg-surface2 text-muted"}`}
+                      className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] transition active:scale-90 ${d === today ? "ring-2 ring-brand/60 ring-offset-2 ring-offset-surface" : ""} ${on ? "bg-emerald-700 text-white" : "bg-surface2 text-muted"}`}
                     >
                       <span>{WEEKDAYS_SHORT[weekdayIndex(d)]}</span>
                       {on ? <Icon name="check" className="h-4 w-4" /> : <span className="h-4 w-4 rounded-full border border-current opacity-40" />}

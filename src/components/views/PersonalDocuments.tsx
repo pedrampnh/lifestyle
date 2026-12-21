@@ -46,7 +46,7 @@ export function PersonalDocumentsSection({
     <section className="area-section space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-extrabold">اسناد و مدارک</h2>
-        <Btn s="sm" v="soft" onClick={() => onAdd()}>
+        <Btn s="sm" v="soft" className="shrink-0 whitespace-nowrap" onClick={() => onAdd()}>
           <Icon name="plus" className="h-4 w-4" /> افزودن سند
         </Btn>
       </div>

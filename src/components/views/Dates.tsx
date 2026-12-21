@@ -318,7 +318,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
           const renewalYears = license ? licenseValidityYears(d.validityYears, LEGACY_LICENSE_VALIDITY_YEARS) : 1;
           return (
             <Card key={d.id} className="!p-3">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
                 {d.photo ? <img src={d.photo} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" /> : <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface2 text-2xl">{cat.emoji}</div>}
                 <div
                   role="button"
@@ -341,7 +341,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
                   {d.notes && <div className="mt-0.5 truncate text-[11px] text-muted">{d.notes}</div>}
                   <DetailsSummary title={d.templateTitle ?? d.title} details={d.details} max={3} />
                 </div>
-                <div className="flex flex-col items-end gap-1">
+                <div className="flex w-full flex-wrap items-center justify-between gap-1 sm:w-auto sm:flex-col sm:items-end">
                   <Badge tone={tone}>{days < 0 ? `منقضی شده (${relativeDays(date)})` : days === 0 ? "امروز!" : `${fa(days)} روز مانده`}</Badge>
                   <div className="flex items-center gap-1">
                     {!yearly && !d.cardId && !d.documentId && days <= 30 && (
