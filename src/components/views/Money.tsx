@@ -128,7 +128,7 @@ export function DebtForm({ initial, onClose }: { initial?: Debt; onClose: () => 
         ]}
       />
       <Field label="نام شخص">
-        <input data-autofocus required className={inputCls} value={f.person} onChange={(e) => set("person", e.target.value)} />
+        <input required className={inputCls} value={f.person} onChange={(e) => set("person", e.target.value)} />
       </Field>
       <Field label="مبلغ">
         <NumInput value={f.amount} onChange={(n) => set("amount", n)} suffix="تومان" required />

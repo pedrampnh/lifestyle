@@ -259,7 +259,7 @@ function TaskForm({
     return (
       <Form onSubmit={save} extra={extraBtn}>
         <Field label="عنوان">
-          <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
+          <input className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
         </Field>
         <UnifiedTemplateFields
           fields={meta.fields}
@@ -277,7 +277,7 @@ function TaskForm({
   return (
     <Form onSubmit={save} extra={extraBtn}>
       <Field label="عنوان">
-        <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: پرداخت قبض برق" required />
+        <input className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: پرداخت قبض برق" required />
       </Field>
       <Field label="توضیحات">
         <textarea className={inputCls} rows={2} value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />

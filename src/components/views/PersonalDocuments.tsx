@@ -304,7 +304,7 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
 
       {kind === "other" && (
         <Field label="عنوان سند">
-          <input data-autofocus className={inputCls} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="مثلاً سند مالکیت، گواهی و…" />
+          <input className={inputCls} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="مثلاً سند مالکیت، گواهی و…" />
         </Field>
       )}
 

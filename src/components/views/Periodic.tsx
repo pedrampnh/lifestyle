@@ -200,7 +200,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
             <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
           </Field>
           <Field label="عنوان">
-            <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
+            <input className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
           </Field>
         </div>
         <UnifiedTemplateFields
@@ -222,7 +222,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
           <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
         </Field>
         <Field label="عنوان">
-          <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
+          <input className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
         </Field>
       </div>
       <div className={`grid gap-3 ${vehicleId ? "grid-cols-2" : ""}`}>

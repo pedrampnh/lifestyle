@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { addItem, getState, setSettings, updateItem, useStore, type Priority, type Repeat } from "@/lib/store";
-import { GARAGE_REPAIR_GROUPS, type Area, type AreaTemplate, type AreaTemplateItem } from "@/lib/areas";
+import { GARAGE_REPAIR_GROUPS, GARAGE_SERVICE_GROUPS, type Area, type AreaTemplate, type AreaTemplateItem } from "@/lib/areas";
 import { isLicenseTitle, NEW_LICENSE_VALIDITY_YEARS } from "@/lib/date-rules";
 import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
@@ -112,22 +112,25 @@ export default function TemplatePicker({
   const q = query.trim();
   return (
     <div className="space-y-3">
-      {/* جستجو در همهٔ موارد این بخش */}
+      {/* جستجو در همهٔ موارد این بخش — عمداً فوکوس خودکار ندارد تا کیبورد موبایل فقط با لمس کاربر باز شود */}
       <div className="relative">
-        <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+        <Icon name="search" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         <input
+          type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="جستجو در همهٔ موارد این بخش…"
           aria-label="جستجوی مورد"
-          className={`${inputCls} !pr-10`}
+          autoComplete="off"
+          enterKeyHint="search"
+          className={`${inputCls} !min-h-12 !rounded-2xl !bg-surface2/70 !pr-10`}
         />
         {query && (
           <button
             type="button"
             onClick={() => setQuery("")}
             aria-label="پاک کردن جستجو"
-            className="absolute left-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg text-muted hover:text-ink"
+            className="absolute left-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-muted hover:text-ink"
           >
             <Icon name="x" className="h-4 w-4" />
           </button>
@@ -146,9 +149,10 @@ export default function TemplatePicker({
                   setTemplateId(t.id);
                   setQuery("");
                 }}
-                className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium transition ${on ? "border-brand bg-brand-soft text-brand" : "border-line text-muted hover:border-brand/50"}`}
+                className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition active:scale-95 ${on ? "border-brand bg-brand text-brand-ink shadow-sm shadow-brand/25" : "border-line bg-surface text-muted hover:border-brand/50 hover:text-ink"}`}
               >
-                <span>{t.title}</span>
+                <span aria-hidden>{t.emoji}</span>
+                <span>{t.shortLabel ?? t.title}</span>
               </button>
             );
           })}
@@ -238,9 +242,25 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   const allSelected = selectableKeys.length > 0 && visibleCount === selectableKeys.length;
   const hasVehicleBound = isGarage && [...entries, ...chosen].some(({ it }) => ["periodic", "date", "repair"].includes(it.type));
 
+  /* پرتکرارها: بیشترین موارد استفاده‌شدهٔ قبلی کاربر در این بخش (موارد قفل‌شده کنار گذاشته می‌شوند) */
+  const frequent = useMemo(() => {
+    if (needle) return [];
+    return all
+      .map((e) => ({ ...e, count: existingCountOf(e.it, vehicleId) }))
+      .filter((e) => e.count > 0 && !isLocked(e.it))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, needle, vehicleId, data]);
+
   const toggle = (key: string) => {
-    setSelected((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]));
-    if (editing === key) setEditing(null);
+    let selecting = false;
+    setSelected((prev) => {
+      selecting = !prev.includes(key);
+      return selecting ? [...prev, key] : prev.filter((x) => x !== key);
+    });
+    // انتخاب هر مورد، فرم جزئیات همان مورد را زیرش باز می‌کند (گام‌به‌گام و خلوت)
+    setEditing((cur) => (selecting ? key : cur === key ? null : cur));
   };
   const openEditor = (key: string) => {
     setSelected((prev) => (prev.includes(key) ? prev : [...prev, key]));
@@ -438,11 +458,11 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
         <p className="text-xs text-muted">{entries.length ? `${fa(entries.length)} مورد برای «${query}» پیدا شد` : `موردی برای «${query}» پیدا نشد`}</p>
       ) : (
       <>
-      <div className="flex items-start gap-3 rounded-2xl bg-surface2/70 p-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-surface text-xl shadow-sm">{template.emoji}</span>
+      <div className="flex items-center gap-2.5 rounded-2xl bg-surface2/70 px-3 py-2.5">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface text-lg shadow-sm">{template.emoji}</span>
         <div className="min-w-0">
-          <div className="text-sm font-extrabold">{template.title}</div>
-          <p className="text-[11.5px] leading-5 text-muted">{template.hint}</p>
+          <div className="text-[13px] font-extrabold leading-5">{template.title}</div>
+          <p className="truncate text-[11px] leading-5 text-muted" title={template.hint}>{template.hint}</p>
         </div>
       </div>
 
@@ -492,6 +512,33 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
         </div>
       )}
 
+      {frequent.length > 0 && (
+        <section aria-label="پرتکرارها">
+          <div className="mb-1 flex items-center gap-1.5 px-0.5 text-[11px] font-bold text-muted">
+            <Icon name="flame" className="h-3.5 w-3.5" aria-hidden /> پرتکرارها
+          </div>
+          <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5">
+            {frequent.map(({ tab, it, count }) => {
+              const key = itemKey(tab.id, it);
+              const on = selected.includes(key);
+              return (
+                <button
+                  key={`fq-${key}`}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(key)}
+                  className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-95 ${on ? "border-brand bg-brand-soft text-brand" : "border-line bg-surface text-ink hover:border-brand/60"}`}
+                >
+                  <span aria-hidden>{("emoji" in it && it.emoji) || "📌"}</span>
+                  <span className="max-w-36 truncate">{it.title}</span>
+                  <span className="num rounded-full bg-surface2 px-1.5 py-0.5 text-[10px] text-muted">{fa(count)}×</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {selectableKeys.length > 0 ? (
         <div className="flex items-center justify-between text-xs">
           <span className="text-muted">
@@ -505,14 +552,14 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
         <p className="text-xs text-muted">همهٔ موارد قبلاً اضافه شده‌اند.</p>
       )}
 
-      <div className="max-h-[52vh] space-y-1.5 overflow-y-auto pl-0.5">
+      <div className="max-h-[52vh] space-y-1.5 overflow-y-auto overscroll-contain pl-0.5">
         {entries.map(({ tab, it }, idx) => {
           const key = itemKey(tab.id, it);
           const prev = entries[idx - 1];
-          const groupHeader =
-            it.type === "repair" && (!prev || prev.it.type !== "repair" || prev.tab.id !== tab.id || prev.it.group !== it.group)
-              ? GARAGE_REPAIR_GROUPS.find((g) => g.id === it.group)
-              : undefined;
+          const grp = "group" in it ? it.group : undefined;
+          const prevGrp = prev && "group" in prev.it ? prev.it.group : undefined;
+          const grpMeta = grp ? (GARAGE_REPAIR_GROUPS.find((g) => g.id === grp) ?? GARAGE_SERVICE_GROUPS.find((g) => g.id === grp)) : undefined;
+          const groupHeader = grp && grpMeta && (!prev || prev.tab.id !== tab.id || prev.it.type !== it.type || prevGrp !== grp) ? grpMeta : undefined;
           const has = isAlreadyAdded(it, vehicleId);
           const locked = has;
           const on = !locked && selected.includes(key);
@@ -524,23 +571,26 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
           return (
             <div key={key}>
               {groupHeader && (
-                <div className="mb-1 mt-2 px-1 text-xs font-bold text-muted first:mt-0">
-                  {groupHeader.emoji} {groupHeader.label}
+                <div className="mb-1.5 mt-3 flex items-center gap-1.5 px-1 text-xs font-extrabold text-muted first:mt-0">
+                  <span aria-hidden>{groupHeader.emoji}</span> {groupHeader.label}
+                  <span className="h-px flex-1 bg-line/80" aria-hidden />
                 </div>
               )}
-            <div className={`rounded-xl border transition ${on ? "border-brand bg-brand-soft/60" : "border-line bg-surface2/40"} ${locked ? "opacity-70" : ""}`}>
-              <div className="flex items-center gap-1.5 px-2 py-1.5">
+            <div className={`rounded-2xl border transition ${on ? "border-brand bg-brand-soft/60 shadow-sm" : "border-line bg-surface2/40"} ${locked ? "opacity-70" : ""}`}>
+              <div className="flex items-center gap-2 px-2.5 py-2">
                 <button
                   type="button"
                   disabled={locked}
                   aria-pressed={marked}
                   onClick={() => toggle(key)}
-                  className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-right text-sm"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-0.5 text-right"
                 >
-                  <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border-2 text-[11px] ${marked ? "border-brand bg-brand text-brand-ink" : "border-line"}`}>{marked ? "✓" : ""}</span>
-                  {emoji ? <span className="shrink-0 text-lg">{emoji}</span> : null}
+                  <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 transition ${marked ? "border-brand bg-brand text-brand-ink" : "border-line text-transparent"}`} aria-hidden>
+                    <Icon name="check" className="h-3.5 w-3.5" />
+                  </span>
+                  {emoji ? <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-line/60 bg-surface text-lg shadow-sm">{emoji}</span> : null}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{o.title?.trim() || it.title}</span>
+                    <span className="block truncate text-[13px] font-semibold">{o.title?.trim() || it.title}</span>
                     <span className="block truncate text-[10.5px] text-muted">
                       {query ? `${tab.emoji} ${tab.shortLabel ?? tab.title} · ` : ""}
                       {summaryOf(it, o)}
@@ -555,9 +605,9 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
                     aria-label={`تنظیم ${it.title}`}
                     aria-expanded={isOpen}
                     title={it.type === "date" ? getTemplateMeta(it.title, it.category).coreDateLabel : "تنظیم جزئیات"}
-                    className={`flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${isOpen || tuned ? "border-brand bg-surface text-brand" : "border-line bg-surface text-muted hover:text-brand"}`}
+                    className={`flex min-h-9 shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${isOpen || tuned ? "border-brand bg-surface text-brand" : "border-line bg-surface text-muted hover:text-brand"}`}
                   >
-                    <Icon name={it.type === "date" ? "calendar" : "edit"} className="h-3.5 w-3.5" />
+                    <Icon name={it.type === "date" ? "calendar" : "sliders"} className="h-3.5 w-3.5" />
                     {it.type === "date" ? "تاریخ" : "تنظیم"}
                   </button>
                 )}
@@ -587,12 +637,19 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
 
       <div className="form-actions space-y-2">
       {selectedCount > visibleCount && <p className="text-xs text-muted">{fa(selectedCount - visibleCount)} مورد هم بیرون از این فهرست انتخاب شده است. <button className="text-brand underline" type="button" onClick={() => setSelected([])}>لغو همه</button></p>}
-      <Btn className="w-full" disabled={selectedCount === 0} onClick={e => {
+      <Btn className="!min-h-12 w-full !rounded-2xl text-[15px] shadow-md shadow-brand/20" disabled={selectedCount === 0} onClick={e => {
         const invalid = e.currentTarget.closest('[role="dialog"]')?.querySelector<HTMLInputElement>('input:invalid');
         if (invalid) return invalid.reportValidity();
         apply();
       }}>
-        {selectedCount > 0 ? `افزودن ${fa(selectedCount)} مورد به «${area.label}»` : "مورد جدیدی انتخاب نشده"}
+        {selectedCount > 0 ? (
+          <>
+            <Icon name="check" className="h-5 w-5" />
+            {`افزودن ${fa(selectedCount)} مورد به «${area.label}»`}
+          </>
+        ) : (
+          "برای افزودن، یک مورد را انتخاب کن"
+        )}
       </Btn>
       {onManual && (
         <button
@@ -600,7 +657,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
           onClick={() => {
             if (!selectedCount || window.confirm("به ثبت دستی بروی؟ انتخاب‌های ذخیره‌نشده کنار گذاشته می‌شوند.")) onManual(vehicleId);
           }}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line px-3 py-2.5 text-xs font-semibold text-brand transition hover:border-brand"
+          className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line px-3 py-2.5 text-xs font-semibold text-brand transition hover:border-brand"
         >
           <Icon name="plus" className="h-4 w-4" /> ثبت دستی مورد
         </button>

@@ -148,7 +148,7 @@ export function ShopForm({ initial, kind, onClose, onSaved }: { initial?: ShopIt
     return (
       <Form onSubmit={save} extra={extraBtn}>
         <Field label="عنوان">
-          <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+          <input required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
         </Field>
         <UnifiedTemplateFields
           fields={meta.fields}
@@ -173,7 +173,7 @@ export function ShopForm({ initial, kind, onClose, onSaved }: { initial?: ShopIt
         ]}
       />
       <Field label="چی می‌خوای بخری؟">
-        <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+        <input required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
       </Field>
       <div className="grid grid-cols-[1fr_90px] gap-3">
         <Field label="قیمت تقریبی (هر عدد)">

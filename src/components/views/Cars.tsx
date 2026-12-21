@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { addItem, dateDaysLeft, periodicInfo, removeItem, updateItem, useData, type LogEntry, type Vehicle } from "@/lib/store";
 import { findArea, templateTabLabel } from "@/lib/areas";
-import { fa, formatJalali, todayISO } from "@/lib/jalali";
+import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, fileToResizedDataUrl, vehicleTitle } from "@/lib/vehicles";
 import { PHOTO_FAILED_MESSAGE, trackGeneration, useGenerating } from "@/lib/garage-image";
 import { resolveAutomaticCarPhoto, resolveManualRealCarPhoto, styleVehiclePhoto } from "@/lib/car-photo-service";
@@ -11,7 +11,8 @@ import { CAR_TEMPLATES, DEFAULT_CAR_TEMPLATE, type CarTemplateId } from "@/lib/c
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
-import { GarageHero, CarSilhouette } from "./GarageHero";
+import { GarageHero } from "./GarageHero";
+import carCutoutUrl from "@/assets/car-cutout.webp";
 import { isValidVin, safeHttpUrl, toLatinDigits } from "@/lib/validators";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
 import {
@@ -313,7 +314,10 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
         {hasPhoto ? (
           <img src={vehicle.photoUrl} alt={vehicleTitle(vehicle)} className="h-full w-full object-cover" />
         ) : (
-          <CarSilhouette color="#8a8cff" className="mx-auto h-full w-3/4 p-4" />
+          <>
+            <div className="absolute bottom-5 left-1/2 h-4 w-3/5 -translate-x-1/2 rounded-[50%] bg-black/60 blur-md" aria-hidden />
+            <img src={carCutoutUrl} alt="" className="absolute bottom-6 left-1/2 w-3/4 -translate-x-1/2 object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)]" />
+          </>
         )}
         {vehicle.photoProvider === "ai" && <span className="absolute bottom-2 right-2 rounded-full bg-black/55 px-2.5 py-1 text-[10px] text-white backdrop-blur">عکس اختصاصی</span>}
       </div>
@@ -582,7 +586,7 @@ export function LogForm({
             <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
           </Field>
           <Field label="عنوان">
-            <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+            <input required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
           </Field>
         </div>
         <UnifiedTemplateFields
@@ -610,7 +614,7 @@ export function LogForm({
           <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
         </Field>
         <Field label="عنوان">
-          <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: تعمیر گیربکس" />
+          <input required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: تعمیر گیربکس" />
         </Field>
       </div>
       <Field label="خودرو (اختیاری)" hint="می‌توانی فعلاً بدون خودرو ثبت کنی و بعداً آن را متصل کنی.">
@@ -813,13 +817,12 @@ function OverviewCard({ title, emoji, count, onMore, children }: { title: string
   return (
     <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex items-baseline gap-2">
-          <h2 className="font-extrabold">
-            {emoji} {title}
-          </h2>
-          <span className="num rounded-full bg-surface2 px-2.5 py-0.5 text-[11px] text-muted">{fa(count)}</span>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-soft text-base" aria-hidden>{emoji}</span>
+          <h2 className="truncate font-extrabold">{title}</h2>
+          <span className="num shrink-0 rounded-full bg-surface2 px-2.5 py-0.5 text-[11px] text-muted">{fa(count)}</span>
         </div>
-        <button type="button" onClick={onMore} className="text-xs font-semibold text-brand hover:underline">
+        <button type="button" onClick={onMore} className="min-h-9 shrink-0 text-xs font-semibold text-brand hover:underline">
           مشاهدهٔ همه ←
         </button>
       </div>
@@ -862,21 +865,35 @@ function GarageOverview({ vehicle, onGoto }: { vehicle: Vehicle; onGoto: (tab: s
     <div className="space-y-4">
       <OverviewCard title="سرویس‌های دوره‌ای" emoji="🔁" count={services.length} onMore={() => onGoto("garage-service")}>
         {services.length === 0 && emptyRow("هنوز سرویسی ثبت نشده؛ برای شروع به تب «سرویس‌های دوره‌ای» برو.", "garage-service")}
-        {services.slice(0, 4).map(({ p, info }) => (
-          <div key={p.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{p.emoji || "🔁"}</div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">{p.title}</div>
-              <div className="text-[11px] text-muted">
-                {info.dueDate ? `موعد: ${formatJalali(info.dueDate, { short: true })}` : ""}
-                {info.dueDate && info.dueKm !== undefined ? " · " : ""}
-                {info.dueKm !== undefined ? `در ${money(info.dueKm)} km` : ""}
-                {!info.dueDate && info.dueKm === undefined ? "موعد نامشخص" : ""}
+        {services.slice(0, 4).map(({ p, info }) => {
+          const dot = { overdue: "bg-red-500", soon: "bg-amber-500", ok: "bg-emerald-500", unknown: "bg-slate-400" }[info.status];
+          const tile = {
+            overdue: "bg-red-500/12",
+            soon: "bg-amber-500/12",
+            ok: "bg-emerald-500/10",
+            unknown: "bg-surface2",
+          }[info.status];
+          const remaining =
+            info.status === "overdue"
+              ? [info.dueDate ? `${relativeDays(info.dueDate, today)} گذشته` : "", info.kmLeft !== undefined ? `${money(-info.kmLeft)} km گذشته` : ""].filter(Boolean).join(" · ")
+              : [info.dueDate ? relativeDays(info.dueDate, today) : "", info.kmLeft !== undefined ? `${money(info.kmLeft)} km مانده` : ""].filter(Boolean).join(" · ");
+          return (
+            <div key={p.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+              <div className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-xl text-lg ${tile}`}>
+                {p.emoji || "🔁"}
+                <span className={`absolute -left-0.5 -top-0.5 size-2.5 rounded-full ring-2 ring-surface ${dot}`} aria-hidden />
               </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold">{p.title}</div>
+                <div className="truncate text-[11px] text-muted">
+                  {remaining || "موعد نامشخص"}
+                  {info.dueDate && remaining ? ` · ${formatJalali(info.dueDate, { short: true })}` : ""}
+                </div>
+              </div>
+              <Badge tone={SVC_TONE[info.status]}>{SVC_LABEL[info.status]}</Badge>
             </div>
-            <Badge tone={SVC_TONE[info.status]}>{SVC_LABEL[info.status]}</Badge>
-          </div>
-        ))}
+          );
+        })}
       </OverviewCard>
 
       <OverviewCard title="اسناد و مدارک" emoji="📄" count={docs.length} onMore={() => onGoto("garage-papers")}>
@@ -1005,7 +1022,7 @@ export default function Cars({
                   className={`flex shrink-0 items-center gap-2 rounded-2xl border py-1.5 pl-3 pr-1.5 text-sm transition active:scale-95 ${on ? "border-brand bg-brand-soft font-semibold text-brand" : "border-line bg-surface"}`}
                 >
                   <span className="grid h-8 w-8 place-items-center overflow-hidden rounded-xl bg-surface2">
-                    {v.photoUrl ? <img src={v.photoUrl} alt="" className="h-full w-full object-cover" /> : <span className="text-base">🚗</span>}
+                    {v.photoUrl ? <img src={v.photoUrl} alt="" className="h-full w-full object-cover" /> : <img src={carCutoutUrl} alt="" className="h-6 w-7 object-contain" />}
                   </span>
                   {vehicleTitle(v)}
                 </button>

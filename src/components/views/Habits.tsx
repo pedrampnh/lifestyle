@@ -66,7 +66,7 @@ export function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () =
           <input aria-label="نماد عادت" className={`${inputCls} text-center text-lg`} value={emoji} maxLength={4} onChange={(e) => setEmoji(e.target.value)} />
         </Field>
         <Field label="نام عادت">
-          <input data-autofocus required className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input required className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
       </div>
       {meta.matched && (

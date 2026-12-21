@@ -126,7 +126,7 @@ export function DateForm({
 
   const titleInput = (
     <Field label="عنوان">
-      <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={vehicleId ? "مثلاً بیمه شخص ثالث" : "مثلاً تولد مریم"} />
+      <input required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={vehicleId ? "مثلاً بیمه شخص ثالث" : "مثلاً تولد مریم"} />
     </Field>
   );
 

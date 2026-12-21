@@ -337,21 +337,138 @@ export function PhotoField({ value, onChange, label = "عکس سند (اختیا
   );
 }
 
-/* ---------- مودال / شیت ---------- */
+/* ---------- مودال / شیت ----------
+ * در موبایل یک «باتم‌شیت» واقعی است: دستگیرهٔ کشیدن دارد و با سوایپ به پایین
+ * (بیش از حد آستانه یا با سرعت زیاد) بسته می‌شود؛ در غیر این صورت با حرکت فنری برمی‌گردد.
+ * شفافیت پس‌زمینه هم‌گام با ژست کشیدن کم می‌شود. روی دسکتاپ همان مودال وسط‌چین استاندارد است.
+ * هیچ فیلدی به‌صورت خودکار فوکوس نمی‌شود تا کیبورد موبایل بدون لمس کاربر باز نشود. */
+const SHEET_EXIT_MS = 280;
+type SheetPhase = "entering" | "open" | "exiting";
+
 export function Modal({ open, onClose, title, children, confirmClose }: { open: boolean; onClose: () => void; title: string; children: ReactNode; confirmClose?: boolean }) {
   const edited = useRef(false);
   const requestClose = (): void | false => {
     if ((confirmClose ?? edited.current) && !window.confirm("تغییرات ذخیره نشده‌اند. پنجره بسته شود؟")) return false;
     onClose();
   };
+  const wrapRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const titleId = useId();
+  const [phase, setPhase] = useState<SheetPhase>(open ? "entering" : "exiting");
+  const [render, setRender] = useState(open);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef({ may: false, active: false, decided: false, startY: 0, lastY: 0, lastT: 0, vel: 0 });
   useOverlayBack(open, requestClose);
   const onCloseRef = useRef(requestClose);
   useEffect(() => {
     onCloseRef.current = requestClose;
   });
+
+  /* چرخهٔ ورود/خروج: پنل تا پایان انیمیشن خروج در DOM می‌ماند */
+  useEffect(() => {
+    if (open) {
+      setRender(true);
+      setPhase("entering");
+      edited.current = false;
+      const raf = requestAnimationFrame(() => requestAnimationFrame(() => setPhase("open")));
+      return () => cancelAnimationFrame(raf);
+    }
+    setPhase("exiting");
+    // ترنسفورم درونیِ ژست کشیدن پاک می‌شود تا کلاس فاز خروج از همان نقطه انیمیت شود
+    const panel = panelRef.current;
+    if (panel) panel.style.transform = "";
+    const backdrop = backdropRef.current;
+    if (backdrop) backdrop.style.opacity = "";
+    const t = window.setTimeout(() => setRender(false), SHEET_EXIT_MS);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  /* ژست سوایپ به پایین؛ فقط روی موبایل، فقط از دستگیره/سربرگ یا وقتی محتوا به بالا اسکرول شده است.
+   * برای لمس روان ۶۰فریمی، تغییرات مستقیم روی DOM اعمال می‌شود (بدون رندر مجدد). */
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    const isMobile = () => window.matchMedia("(max-width: 767px)").matches;
+    const setOffset = (y: number) => {
+      panel.style.transform = y > 0 ? `translateY(${y}px)` : "";
+      const backdrop = backdropRef.current;
+      if (backdrop) backdrop.style.opacity = String(Math.max(0, 1 - y / 320));
+    };
+    const onStart = (e: TouchEvent) => {
+      if (!isMobile()) return;
+      const target = e.target as HTMLElement | null;
+      const onGrip = !!target?.closest("[data-sheet-grip]");
+      // نزدیک‌ترین ناحیهٔ اسکرول‌شوندهٔ زیر انگشت را پیدا کن؛ فقط وقتی ژست بسته‌شدن فعال است
+      // که آن ناحیه به بالای فهرست رسیده باشد تا با اسکرول داخلی تداخل نکند.
+      let sc: HTMLElement | null = target;
+      while (sc && sc !== panel) {
+        if (sc.scrollHeight > sc.clientHeight + 2) {
+          const oy = getComputedStyle(sc).overflowY;
+          if (oy === "auto" || oy === "scroll") break;
+        }
+        sc = sc.parentElement;
+      }
+      const scroller = sc && sc !== panel ? sc : scrollerRef.current;
+      const atTop = !scroller || scroller.scrollTop <= 0;
+      const t = e.touches[0];
+      drag.current = { may: onGrip || atTop, active: false, decided: false, startY: t.clientY, lastY: t.clientY, lastT: e.timeStamp, vel: 0 };
+    };
+    const onMove = (e: TouchEvent) => {
+      const d = drag.current;
+      if (!d.may && !d.active) return;
+      const t = e.touches[0];
+      const dy = t.clientY - d.startY;
+      if (!d.decided) {
+        if (dy > 8) {
+          d.decided = true;
+          d.active = true;
+          setDragging(true);
+        } else if (dy < -4) {
+          d.decided = true; // اسکرول به بالا؛ ژست بستن نمی‌شود
+        } else return;
+      }
+      if (!d.active) return;
+      if (e.cancelable) e.preventDefault();
+      const dt = e.timeStamp - d.lastT;
+      if (dt > 0) d.vel = (t.clientY - d.lastY) / dt;
+      d.lastY = t.clientY;
+      d.lastT = e.timeStamp;
+      setOffset(Math.max(0, dy));
+    };
+    const onEnd = () => {
+      const d = drag.current;
+      if (!d.active) {
+        d.may = false;
+        d.decided = false;
+        return;
+      }
+      const dist = d.lastY - d.startY;
+      const shouldClose = dist > 100 || d.vel > 0.5;
+      d.active = false;
+      d.may = false;
+      d.decided = false;
+      setDragging(false);
+      if (shouldClose && onCloseRef.current() !== false) return; // انیمیشن خروج با فاز «exiting» ادامه می‌یابد
+      panel.style.transform = ""; // برگشت فنری به جای اول
+      const backdrop = backdropRef.current;
+      if (backdrop) backdrop.style.opacity = "";
+    };
+    panel.addEventListener("touchstart", onStart, { passive: true });
+    panel.addEventListener("touchmove", onMove, { passive: false });
+    panel.addEventListener("touchend", onEnd);
+    panel.addEventListener("touchcancel", onEnd);
+    return () => {
+      panel.removeEventListener("touchstart", onStart);
+      panel.removeEventListener("touchmove", onMove);
+      panel.removeEventListener("touchend", onEnd);
+      panel.removeEventListener("touchcancel", onEnd);
+      panel.style.transform = "";
+    };
+  }, [open]);
+
   useLayoutEffect(() => {
     if (!open) return;
     previousFocus.current = document.activeElement as HTMLElement;
@@ -387,19 +504,20 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
       previousFocus.current?.focus?.({ preventScroll: true });
     };
   }, [open]);
+
+  /* فوکوس روی خود قاب پنجره (نه روی فیلدها) تا کیبورد موبایل خودبه‌خود باز نشود؛
+   * دسترسی‌پذیری صفحه‌کلید و اسکرین‌ریدر حفظ می‌شود. */
   useLayoutEffect(() => {
     const panel = panelRef.current;
-    if (!open || !panel) return;
-    edited.current = false;
-    const target = panel.querySelector<HTMLElement>("[data-autofocus]")
-      ?? panel.querySelector<HTMLElement>('input:not([type="file"]):not([type="hidden"]):enabled, select:enabled, textarea:enabled')
-      ?? panel.querySelector<HTMLElement>("button:enabled, a[href]");
-    (target ?? panel).focus({ preventScroll: true });
-  }, [open, title]);
-  if (!open) return null;
+    if (!open || !panel || phase !== "open") return;
+    if (panel.contains(document.activeElement)) return;
+    panel.focus({ preventScroll: true });
+  }, [open, phase, title]);
+
+  if (!render) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex items-end justify-center md:items-center">
-      <div aria-hidden className="anim-fade absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={requestClose} />
+    <div ref={wrapRef} data-phase={phase} data-dragging={dragging || undefined} className="sheet-wrap fixed inset-0 z-[70] flex items-end justify-center md:items-center">
+      <div ref={backdropRef} aria-hidden className="sheet-backdrop absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => requestClose()} />
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -410,13 +528,17 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
           if (el instanceof HTMLElement && el.closest("form") && !el.getAttribute("aria-label")?.startsWith("جستجو")) edited.current = true;
         }}
         aria-labelledby={titleId}
-        className="anim-sheet relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-surface shadow-2xl md:max-w-lg md:rounded-3xl"
+        className="sheet-panel relative flex max-h-[90dvh] w-full flex-col rounded-t-[26px] bg-surface shadow-2xl outline-none md:max-w-lg md:rounded-3xl"
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-5 py-3">
-          <h2 id={titleId} className="line-clamp-2 text-lg font-extrabold">{title}</h2>
-          <IconBtn name="x" label="بستن" onClick={requestClose} />
+        {/* دستگیرهٔ کشیدن (فقط موبایل) */}
+        <div data-sheet-grip className="flex shrink-0 cursor-grab touch-none justify-center pb-1 pt-2.5 md:hidden" aria-hidden>
+          <span className="h-1.5 w-11 rounded-full bg-muted/35" />
         </div>
-        <div className="safe-b overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+        <div data-sheet-grip className="flex shrink-0 cursor-grab touch-none items-center justify-between gap-2 border-b border-line px-5 pb-3 pt-1.5 md:cursor-auto md:py-3">
+          <h2 id={titleId} className="line-clamp-2 text-lg font-extrabold">{title}</h2>
+          <IconBtn name="x" label="بستن" onClick={() => requestClose()} />
+        </div>
+        <div ref={scrollerRef} className="safe-b min-h-0 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
       </div>
     </div>, document.body,
   );

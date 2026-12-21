@@ -238,7 +238,7 @@ function QuickAddForm({
           </Field>
         )}
         <Field label="عنوان">
-          <input data-autofocus required={kind !== "note"} className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان مورد جدید…" />
+          <input required={kind !== "note"} className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان مورد جدید…" />
         </Field>
       </div>
 

@@ -6,8 +6,10 @@ import { fa } from "@/lib/jalali";
 import { Icon, money } from "../ui";
 import { safeHttpUrl } from "@/lib/validators";
 import { useGenerating } from "@/lib/garage-image";
+import { useCarCutout } from "@/lib/car-cutout";
+import carCutoutUrl from "@/assets/car-cutout.webp";
 
-/* سیلوئت ساده‌ی خودرو که با رنگ همان ماشین پر می‌شود؛ وقتی عکسی پیدا نشود نشان داده می‌شود */
+/* سیلوئت ساده‌ی خودرو که با رنگ همان ماشین پر می‌شود؛ آخرین fallback وقتی هیچ عکسی لود نشود */
 export function CarSilhouette({ color, className = "" }: { color: string; className?: string }) {
   return (
     <svg viewBox="0 0 240 120" className={className} aria-hidden>
@@ -44,27 +46,53 @@ type Props = {
   onPhoto: () => void;
 };
 
-/* هدر تصویری گاراژ: عکس خودرو، مشخصات، پلاک و کارکرد روی یک کارت بزرگ */
+/* هدر تصویری گاراژ: خودرو به‌صورت برش‌خورده (بدون پس‌زمینه) روی صحنهٔ گرادیانی با سایهٔ نرم کف.
+ * عکس واقعی/ساختگی کاربر ابتدا از خط لولهٔ حذف پس‌زمینه رد می‌شود و نتیجه کش می‌شود؛
+ * اگر برش ممکن نبود، همان عکس اصلی تمام‌قاب نشان داده می‌شود و بدون عکس، برش پیش‌فرض برنامه. */
 export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
   // وضعیت خطای عکس قبلی را به عکس جدید منتقل نکن؛ عکس با تغییر src دوباره لود می‌شود.
   const [imageState, setImageState] = useState<{ src: string | null; loaded: boolean; failed: boolean }>({ src: null, loaded: false, failed: false });
   const generating = useGenerating(v.id);
   const photoSrc = v.photoUrl ?? null;
+  const cutout = useCarCutout(photoSrc, !!photoSrc);
   const currentImage = imageState.src === photoSrc ? imageState : { src: photoSrc, loaded: false, failed: false };
   const loaded = currentImage.loaded;
   const failed = currentImage.failed;
   const hex = colorHex(v.color);
   const title = vehicleTitle(v);
   const hasPhoto = !!photoSrc && !failed;
+  const showCutout = hasPhoto && cutout.status === "ready" && !!cutout.url;
+  const showOriginal = hasPhoto && !showCutout; // در حال پردازش یا ناموفق: همان عکس اصلی
   const specs = [...new Set([v.brand, v.model, v.year ? `مدل ${fa(v.year)}` : "", v.fuel].filter(Boolean))];
 
   return (
     <section className="relative isolate overflow-hidden rounded-[20px] bg-[#14182e] text-white shadow-md shadow-black/10">
       <div className="relative h-72 w-full md:h-96">
-        {/* نور رنگ خودرو پشت صحنه */}
+        {/* صحنه: گرادیان پایه + نور رنگ خودرو */}
+        <div className="absolute inset-0" style={{ background: `radial-gradient(ellipse 90% 70% at 50% 30%, ${hex}30 0%, transparent 60%), linear-gradient(180deg, #1a1f3a 0%, #14182e 55%, #0d0f1f 100%)` }} aria-hidden />
         <div className="absolute -top-16 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full opacity-50 blur-3xl" style={{ background: hex }} aria-hidden />
 
-        {hasPhoto ? (
+        {showCutout || !hasPhoto ? (
+          /* نمایش برش‌خوردهٔ شناور با سایهٔ نرم کف (عکس پردازش‌شده یا تصویر پیش‌فرض برنامه) */
+          <div className="absolute inset-0" aria-hidden={!hasPhoto}>
+            <div
+              className="absolute left-1/2 top-[52%] h-[46%] w-[80%] max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-full opacity-60 blur-2xl"
+              style={{ background: `radial-gradient(ellipse, ${hex}44 0%, transparent 70%)` }}
+            />
+            {/* سایهٔ نرم زیر خودرو تا روی صحنه بنشیند و معلق به نظر نرسد */}
+            <div className="absolute bottom-[13%] left-1/2 h-[7%] w-[58%] max-w-md -translate-x-1/2 rounded-[50%] bg-black/60 blur-md md:bottom-[15%]" />
+            <div className="absolute bottom-[13.5%] left-1/2 h-[4%] w-[40%] max-w-sm -translate-x-1/2 rounded-[50%] bg-black/70 blur-sm md:bottom-[15.5%]" />
+            <img
+              src={showCutout ? cutout.url! : carCutoutUrl}
+              alt={hasPhoto ? title : ""}
+              draggable={false}
+              onError={hasPhoto ? () => setImageState({ src: photoSrc, loaded: false, failed: true }) : undefined}
+              className="absolute bottom-[15%] left-1/2 w-[78%] max-w-xl -translate-x-1/2 object-contain opacity-100 drop-shadow-[0_18px_28px_rgba(0,0,0,0.45)] md:bottom-[17%]"
+            />
+          </div>
+        ) : null}
+
+        {showOriginal ? (
           <>
             {!loaded && <div className="absolute inset-0 animate-pulse bg-white/5" />}
             <img
@@ -74,12 +102,11 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
               onError={() => setImageState({ src: photoSrc, loaded: false, failed: true })}
               className={`absolute inset-0 h-full w-full object-cover transition duration-700 ${loaded ? "scale-100 opacity-100" : "scale-105 opacity-0"}`}
             />
+            {cutout.status === "busy" && (
+              <span className="absolute bottom-2 right-2 rounded-full bg-black/55 px-2.5 py-1 text-[10px] text-white/90 backdrop-blur">در حال آماده‌سازی نمای برش‌خورده…</span>
+            )}
           </>
-        ) : (
-          <div className="absolute inset-0" style={{ background: `radial-gradient(circle at 50% 42%, ${hex}66 0%, #0d0f1f 70%)` }}>
-            <CarSilhouette color={hex} className="absolute left-1/2 top-[18%] w-[68%] max-w-lg -translate-x-1/2 drop-shadow-xl" />
-          </div>
-        )}
+        ) : null}
 
         {generating && (
           <div className="absolute inset-x-0 top-16 z-10 flex justify-center" role="status" aria-live="polite">
@@ -88,7 +115,7 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
         )}
 
         {/* لایهٔ خوانایی متن */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0d0f1f] via-[#0d0f1f]/70 to-black/25" aria-hidden />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0d0f1f] via-[#0d0f1f]/55 to-transparent" aria-hidden />
 
         {/* بالای کارت */}
         <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-4">
@@ -140,9 +167,15 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
               </div>
             </div>
             {alertCount > 0 ? (
-              <span className="text-xs font-bold text-red-200">{fa(alertCount)} مورد نیاز به توجه</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/20 px-3 py-1 text-xs font-bold text-red-200 ring-1 ring-red-400/40">
+                <span className="size-1.5 animate-pulse rounded-full bg-red-400" />
+                {fa(alertCount)} مورد نیاز به توجه
+              </span>
             ) : (
-              <span className="text-xs font-bold text-emerald-200">سرویس فوری نداری</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-200 ring-1 ring-emerald-400/30">
+                <Icon name="check" className="h-3.5 w-3.5" />
+                سرویس فوری نداری
+              </span>
             )}
           </div>
         </div>
@@ -153,7 +186,7 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
           href={safeHttpUrl(v.photoSource)}
           target="_blank"
           rel="noreferrer"
-          className="absolute bottom-1 left-3 text-[9px] text-white/40 transition hover:text-white/80"
+          className="absolute bottom-1 left-3 z-10 text-[9px] text-white/40 transition hover:text-white/80"
         >
           منبع عکس
         </a>

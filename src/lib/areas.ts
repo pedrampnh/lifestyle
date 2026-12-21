@@ -10,7 +10,7 @@ export type AreaPath = `/area/${AreaId}`;
 export type AreaTemplateItem =
   | { type: "task"; title: string; priority?: Priority; repeat?: Repeat }
   | { type: "date"; title: string; category: DateCategory; repeatYearly?: boolean; amount?: number; validityYears?: number }
-  | { type: "periodic"; title: string; emoji: string; intervalDays?: number; intervalKm?: number }
+  | { type: "periodic"; title: string; emoji: string; intervalDays?: number; intervalKm?: number; /** گروه نمایشی داخل «افزودن مورد» (مثل دسته‌های سرویس خودرو) */ group?: string }
   | { type: "habit"; title: string; emoji: string }
   | { type: "shop"; title: string; need?: boolean; priority?: Priority }
   | { type: "note"; title: string; body: string }
@@ -56,6 +56,21 @@ export const GARAGE_REPAIR_GROUPS: { id: string; label: string; emoji: string }[
   { id: "legal", label: "خسارت، اسناد و هزینه‌های متفرقه", emoji: "🗂️" },
 ];
 
+/* دسته‌بندی‌های تب «سرویس‌های دوره‌ای» گاراژ؛ ترتیب همین آرایه ترتیب نمایش است */
+export const GARAGE_SERVICE_GROUPS: { id: string; label: string; emoji: string }[] = [
+  { id: "engine", label: "موتور", emoji: "🛢️" },
+  { id: "brakes", label: "ترمز و تعلیق", emoji: "🛑" },
+  { id: "transmission", label: "گیربکس و انتقال قدرت", emoji: "⚙️" },
+  { id: "cooling", label: "خنک‌کاری و کولر", emoji: "❄️" },
+  { id: "electric", label: "برق و لاستیک", emoji: "🔋" },
+  { id: "body", label: "بدنه و دیداری", emoji: "🌧️" },
+];
+
+/** برچسب فارسی گروه‌های سرویس دوره‌ای (برای سربرگ فهرست افزودن مورد) */
+export function garageServiceGroup(id?: string) {
+  return GARAGE_SERVICE_GROUPS.find((g) => g.id === id);
+}
+
 export const GARAGE_REPAIR_TEMPLATES: RepairTemplate[] = [
   { id: "r-engine", emoji: "🔩", title: "تعمیر موتور (اورهال)", group: "engine", kind: "repair" },
   { id: "r-head-gasket", emoji: "🧱", title: "تعویض واشر سرسیلندر", group: "engine", kind: "repair" },
@@ -68,6 +83,8 @@ export const GARAGE_REPAIR_TEMPLATES: RepairTemplate[] = [
   { id: "r-shock", emoji: "🧲", title: "تعویض کمک‌فنر", group: "chassis", kind: "repair" },
   { id: "r-suspension", emoji: "🔧", title: "تعمیر جلوبندی و بوش طبق", group: "chassis", kind: "repair" },
   { id: "r-ball-joint", emoji: "🔗", title: "تعویض سیبک و میل‌موج‌گیر", group: "chassis", kind: "repair" },
+  { id: "r-cv-axle", emoji: "🦴", title: "تعویض پلوس یا گاردان", group: "chassis", kind: "repair" },
+  { id: "r-cv-boot", emoji: "🛡️", title: "تعویض گردگیر پلوس", group: "chassis", kind: "repair" },
   { id: "r-steering", emoji: "🎡", title: "تعمیر سیستم فرمان", group: "chassis", kind: "repair" },
   { id: "r-brake-disc", emoji: "🛑", title: "تعویض دیسک یا کاسهٔ ترمز", group: "chassis", kind: "repair" },
   { id: "r-electric", emoji: "⚡", title: "تعمیر سیستم برق", group: "electric", kind: "repair" },
@@ -119,25 +136,48 @@ export const AREAS: Area[] = [
         title: "سرویس دوره‌ای خودرو",
         shortLabel: "سرویس‌های دوره‌ای",
         emoji: "🔁",
-        hint: "مجموعهٔ کامل ۱۷ سرویس استاندارد خودرو (روغن، فیلترها، لنت، تسمه، باتری، کولر و…)",
+        hint: "مجموعهٔ کامل ۳۵ سرویس استاندارد خودرو در ۶ دسته (موتور، ترمز و تعلیق، گیربکس، خنک‌کاری، برق و لاستیک، بدنه)",
         items: [
-          { type: "periodic", title: "تعویض روغن موتور", emoji: "🛢️", intervalKm: 5000, intervalDays: 180 },
-          { type: "periodic", title: "تعویض فیلتر روغن", emoji: "🔧", intervalKm: 5000, intervalDays: 180 },
-          { type: "periodic", title: "تعویض فیلتر هوا", emoji: "🌬️", intervalKm: 15000, intervalDays: 365 },
-          { type: "periodic", title: "تعویض فیلتر بنزین", emoji: "⛽", intervalKm: 20000, intervalDays: 730 },
-          { type: "periodic", title: "تعویض فیلتر کابین", emoji: "🌀", intervalKm: 15000, intervalDays: 365 },
-          { type: "periodic", title: "تعویض روغن گیربکس", emoji: "⚙️", intervalKm: 40000, intervalDays: 1095 },
-          { type: "periodic", title: "بازدید و تعویض لنت ترمز", emoji: "🛑", intervalKm: 25000, intervalDays: 730 },
-          { type: "periodic", title: "تعویض روغن ترمز", emoji: "💧", intervalDays: 730 },
-          { type: "periodic", title: "تعویض شمع", emoji: "🔥", intervalKm: 30000, intervalDays: 730 },
-          { type: "periodic", title: "تعویض تسمه تایمینگ", emoji: "⛓️", intervalKm: 90000, intervalDays: 1825 },
-          { type: "periodic", title: "تعویض لاستیک‌ها", emoji: "🛞", intervalKm: 40000, intervalDays: 1460 },
-          { type: "periodic", title: "بالانس و تنظیم زوایای چرخ", emoji: "🎯", intervalKm: 10000, intervalDays: 365 },
-          { type: "periodic", title: "تعویض باتری", emoji: "🔋", intervalDays: 730 },
-          { type: "periodic", title: "تعویض ضدیخ / آب رادیاتور", emoji: "🧊", intervalKm: 60000, intervalDays: 730 },
-          { type: "periodic", title: "تعویض تیغه برف‌پاک‌کن", emoji: "🌧️", intervalDays: 365 },
-          { type: "periodic", title: "سرویس انژکتور و دریچه گاز", emoji: "🧼", intervalKm: 20000, intervalDays: 365 },
-          { type: "periodic", title: "شارژ گاز کولر", emoji: "❄️", intervalDays: 365 },
+          /* موتور */
+          { type: "periodic", title: "تعویض روغن موتور", emoji: "🛢️", intervalKm: 5000, intervalDays: 180, group: "engine" },
+          { type: "periodic", title: "تعویض فیلتر روغن", emoji: "🔧", intervalKm: 5000, intervalDays: 180, group: "engine" },
+          { type: "periodic", title: "تعویض فیلتر هوا", emoji: "🌬️", intervalKm: 15000, intervalDays: 365, group: "engine" },
+          { type: "periodic", title: "تعویض فیلتر بنزین", emoji: "⛽", intervalKm: 20000, intervalDays: 730, group: "engine" },
+          { type: "periodic", title: "تعویض شمع", emoji: "🔥", intervalKm: 30000, intervalDays: 730, group: "engine" },
+          { type: "periodic", title: "تعویض شمع و وایر", emoji: "⚡", intervalKm: 30000, intervalDays: 730, group: "engine" },
+          { type: "periodic", title: "تعویض وایر شمع", emoji: "🔌", intervalKm: 40000, intervalDays: 1095, group: "engine" },
+          { type: "periodic", title: "تعویض کوئل", emoji: "🧲", intervalKm: 60000, intervalDays: 1460, group: "engine" },
+          { type: "periodic", title: "تعویض تسمه تایمینگ", emoji: "⛓️", intervalKm: 90000, intervalDays: 1825, group: "engine" },
+          { type: "periodic", title: "تعویض تسمه دینام و هرزگرد", emoji: "🎗️", intervalKm: 60000, intervalDays: 1460, group: "engine" },
+          { type: "periodic", title: "تعویض واتر پمپ", emoji: "💧", intervalKm: 90000, intervalDays: 1825, group: "engine" },
+          { type: "periodic", title: "سرویس انژکتور و دریچه گاز", emoji: "🧼", intervalKm: 20000, intervalDays: 365, group: "engine" },
+          /* ترمز و تعلیق */
+          { type: "periodic", title: "بازدید و تعویض لنت ترمز", emoji: "🛑", intervalKm: 25000, intervalDays: 730, group: "brakes" },
+          { type: "periodic", title: "تعویض لنت ترمز جلو", emoji: "🔴", intervalKm: 30000, group: "brakes" },
+          { type: "periodic", title: "تعویض لنت ترمز عقب", emoji: "🟠", intervalKm: 50000, group: "brakes" },
+          { type: "periodic", title: "تعویض دیسک ترمز", emoji: "💿", intervalKm: 60000, group: "brakes" },
+          { type: "periodic", title: "تعویض روغن ترمز", emoji: "💧", intervalDays: 730, group: "brakes" },
+          { type: "periodic", title: "تعویض کمک‌فنر", emoji: "🔩", intervalKm: 80000, group: "brakes" },
+          { type: "periodic", title: "سرویس جلوبندی و سیبک", emoji: "🔧", intervalKm: 40000, intervalDays: 730, group: "brakes" },
+          { type: "periodic", title: "تعویض بلبرینگ چرخ", emoji: "🛞", intervalKm: 100000, group: "brakes" },
+          /* گیربکس و انتقال قدرت */
+          { type: "periodic", title: "تعویض روغن گیربکس", emoji: "⚙️", intervalKm: 40000, intervalDays: 1095, group: "transmission" },
+          { type: "periodic", title: "سرویس گیربکس اتوماتیک (روغن و فیلتر)", emoji: "🕹️", intervalKm: 60000, intervalDays: 1460, group: "transmission" },
+          { type: "periodic", title: "بازدید کلاچ، پلوس و گردگیر", emoji: "🦶", intervalKm: 40000, intervalDays: 730, group: "transmission" },
+          /* خنک‌کاری و کولر */
+          { type: "periodic", title: "تعویض ضدیخ / آب رادیاتور", emoji: "🧊", intervalKm: 60000, intervalDays: 730, group: "cooling" },
+          { type: "periodic", title: "تعویض ترموستات", emoji: "🌡️", intervalKm: 90000, intervalDays: 1460, group: "cooling" },
+          { type: "periodic", title: "بازدید رادیاتور و فن خنک‌کننده", emoji: "🌊", intervalDays: 365, group: "cooling" },
+          { type: "periodic", title: "شارژ گاز کولر", emoji: "❄️", intervalDays: 365, group: "cooling" },
+          { type: "periodic", title: "تعویض فیلتر کابین", emoji: "🌀", intervalKm: 15000, intervalDays: 365, group: "cooling" },
+          /* برق و لاستیک */
+          { type: "periodic", title: "تعویض باتری", emoji: "🔋", intervalDays: 730, group: "electric" },
+          { type: "periodic", title: "تست باتری و دینام", emoji: "🔍", intervalDays: 180, group: "electric" },
+          { type: "periodic", title: "تعویض لاستیک‌ها", emoji: "🛞", intervalKm: 40000, intervalDays: 1460, group: "electric" },
+          { type: "periodic", title: "جابه‌جایی لاستیک‌ها", emoji: "🔄", intervalKm: 10000, intervalDays: 365, group: "electric" },
+          { type: "periodic", title: "بالانس و تنظیم زوایای چرخ", emoji: "🎯", intervalKm: 10000, intervalDays: 365, group: "electric" },
+          /* بدنه و دیداری */
+          { type: "periodic", title: "تعویض تیغه برف‌پاک‌کن", emoji: "🌧️", intervalDays: 365, group: "body" },
         ],
       },
       {
@@ -894,7 +934,7 @@ export function resolveItemAreaTab(
       ["garage-winter", /زمستان|ضدیخ|زنجیر|بخار|برف/],
       ["garage-trip", /سفر|زاپاس|مثلث|کمک‌های اولیه|بکسل|جک/],
       ["garage-papers", /بیمه|معاینه|خلافی|گواهینامه|سند|راهور|کارت سوخت|عوارض/],
-      ["garage-service", /روغن|فیلتر|لنت|لاستیک|تسمه|شمع|انژکتور|باتری|کولر|بالانس/],
+      ["garage-service", /روغن|فیلتر|لنت|لاستیک|تسمه|شمع|وایر|کوئل|کویل|انژکتور|باتری|دینام|کولر|بالانس|گیربکس|کلاچ|پلوس|گاردان|دیسک ترمز|کمک‌فنر|جلوبندی|سیبک|بلبرینگ|ترموستات|رادیاتور|ضدیخ|برف‌پاک‌کن|دریچه گاز/],
       ["home-bills", /قبض|برق|گاز|آب|شارژ ساختمان|اینترنت|تلفن/],
       ["home-docs", /اجاره‌نامه|قرارداد|مالک|سند خانه/],
       ["home-clean", /نظافت|پرده|روتختی|تمیز/],

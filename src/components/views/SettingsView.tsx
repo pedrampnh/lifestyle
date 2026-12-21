@@ -5,6 +5,7 @@ import { fa, formatJalali, localDateOf } from "@/lib/jalali";
 import { usePwa, showNotification } from "@/lib/pwa";
 import { AREA_PATHS, DEFAULT_BOTTOM_NAV, ROUTE_META, isNavPath, type NavPath } from "@/lib/config";
 import { AreaOrder } from "../AreaOrder";
+import { showWhatsNew } from "../WhatsNew";
 import { downloadBackup } from "@/lib/backup";
 import { clearIntent, peekIntent } from "@/lib/nav";
 import { Btn, Card, Field, Icon, IconBtn, PageHeader, Segmented, confirmDelete, toast } from "../ui";
@@ -159,6 +160,9 @@ export default function SettingsView() {
           <span className="text-sm">اعلان سررسیدها (هنگام باز بودن برنامه)</span>
           <input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" checked={settings.notify} onChange={notif} />
         </label>
+        <Btn v="soft" className="w-full" onClick={showWhatsNew}>
+          <Icon name="spark" className="h-4 w-4" /> چه خبر؟ تغییرات این نسخه
+        </Btn>
       </Section>
 
       <Section id="backup" title="پشتیبان‌گیری" desc={settings.lastBackup ? `آخرین پشتیبان: ${formatJalali(localDateOf(settings.lastBackup))}` : "هنوز پشتیبانی گرفته نشده است. داده‌ها فقط روی همین دستگاه ذخیره‌اند."}>

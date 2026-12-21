@@ -10,6 +10,7 @@ import { Drawer, Icon, ToastHost } from "./ui";
 import { Navigation } from "./Navigation";
 import { AppBar, Brand, search } from "./AppBar";
 import { StoreNotice } from "./StoreNotice";
+import { WhatsNewHost } from "./WhatsNew";
 import { EditorContext, type EditorTarget } from "./editor-context";
 import { WorkspaceEditor } from "./WorkspaceEditor";
 import AreasHub from "./views/AreasHub";
@@ -235,6 +236,7 @@ export default function App() {
           <Navigation current={path} onNavigate={closeMenu} areaOrder={areaOrder} />
         </Drawer>
         {dialog?.nav === nav && <WorkspaceEditor target={dialog.target} onClose={() => setDialog(undefined)} />}
+        <WhatsNewHost ready={ready} />
         <ToastHost />
       </div>
     </EditorContext.Provider>

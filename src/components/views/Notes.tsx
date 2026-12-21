@@ -63,7 +63,7 @@ export function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => 
       }
     >
       <Field label="عنوان">
-        <input data-autofocus className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <input className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
       </Field>
       {meta.matched ? (
         <UnifiedTemplateFields
