@@ -1,63 +1,91 @@
-import { dateDaysLeft, periodicInfo, type Data } from "./store";
-import { areaOfItem } from "./areas";
-import { diffDays, fa, relativeDays, todayISO } from "./jalali";
+import { dateDaysLeft, periodicInfo, type CollKey, type Data } from "./store";
+import { addDays, diffDays, fa, relativeDays, todayISO } from "./jalali";
 import { vehicleTitle } from "./vehicles";
 
 export type AlertItem = {
   id: string;
   tone: "red" | "amber";
-  emoji: string;
+  date?: string;
+  target: { type: CollKey; id: string };
   title: string;
   detail: string;
-  route: string;
   rank: number;
 };
 
+type Deadline = Pick<AlertItem, "id" | "title" | "target"> & { date: string };
+
+function homeDeadlines(items: Data["homeItems"]) {
+  const result: (Deadline & { warranty: boolean })[] = [];
+  for (const item of items) {
+    const target = { type: "homeItems" as const, id: item.id };
+    if (item.lastServiceDate && item.serviceEveryDays) {
+      result.push({ id: "service:" + item.id, target, title: `سرویس ${item.name}`, date: addDays(item.lastServiceDate, item.serviceEveryDays), warranty: false });
+    }
+    if (item.warrantyUntil) {
+      result.push({ id: "warranty:" + item.id, target, title: `پایان گارانتی ${item.name}`, date: item.warrantyUntil, warranty: true });
+    }
+  }
+  return result;
+}
+
+function scheduledServices(data: Pick<Data, "periodic" | "vehicles">, today: string) {
+  const vehicles = new Map(data.vehicles.map(v => [v.id, v]));
+  return data.periodic.flatMap(p => {
+    const v = p.vehicleId ? vehicles.get(p.vehicleId) : undefined;
+    if (p.vehicleId && !v) return [];
+    const info = periodicInfo(p, v, today);
+    return [{ id: "p" + p.id, target: { type: "periodic" as const, id: p.id }, title: v ? `${p.title} · ${vehicleTitle(v)}` : p.title, info }];
+  });
+}
+
+export function maintenanceCalendar(data: Pick<Data, "homeItems" | "periodic" | "vehicles">, today: string): Deadline[] {
+  const result: Deadline[] = homeDeadlines(data.homeItems);
+  for (const { info, ...service } of scheduledServices(data, today)) {
+    if (info.dueDate) result.push({ ...service, date: info.dueDate });
+  }
+  return result;
+}
+
+// The store replaces its snapshot on each mutation. Share one calculation
+// across the toolbar, notification checker, home agenda and reminder dialog.
+let cache: { data: Data; day: string; alerts: AlertItem[] } | undefined;
 export function computeAlerts(d: Data, today = todayISO()): AlertItem[] {
+  if (cache?.data === d && cache.day === today) return cache.alerts;
   const out: AlertItem[] = [];
   d.tasks
     .filter((t) => !t.done && t.due && t.due <= today)
     .forEach((t) => {
       const late = t.due! < today;
-      out.push({ id: "t" + t.id, tone: late ? "red" : "amber", emoji: late ? "⏰" : "📌", title: t.title, detail: late ? `کار عقب‌افتاده (${relativeDays(t.due!, today)})` : `امروز${t.time ? ` ساعت ${fa(t.time)}` : ""}`, route: "/tasks", rank: late ? 1 : 3 });
+      out.push({
+        id: "t" + t.id, target: { type: "tasks", id: t.id }, tone: late ? "red" : "amber", title: t.title,
+        date: t.due, rank: late ? 1 : 3,
+        detail: late ? `کار عقب‌افتاده (${relativeDays(t.due!, today)})` : `امروز${t.time ? ` ساعت ${fa(t.time)}` : ""}`,
+      });
     });
-  d.periodic.forEach((p) => {
-    const v = d.vehicles.find((x) => x.id === p.vehicleId);
-    if (p.vehicleId && !v) return;
-    const info = periodicInfo(p, v, today);
+  scheduledServices(d, today).forEach(({ info, ...service }) => {
     if (info.status !== "overdue" && info.status !== "soon") return;
     const parts: string[] = [];
-    if (info.daysLeft !== undefined && (info.daysLeft < 0 || info.status === "soon")) parts.push(info.daysLeft < 0 ? `${fa(-info.daysLeft)} روز از موعد گذشته` : `${fa(info.daysLeft)} روز مانده`);
-    if (info.kmLeft !== undefined && (info.kmLeft < 0 || info.status === "soon")) parts.push(info.kmLeft < 0 ? `${fa(Math.round(-info.kmLeft).toLocaleString("en-US"))} km گذشته` : `${fa(Math.round(info.kmLeft).toLocaleString("en-US"))} km مانده`);
+    if (info.dueDate) parts.push(relativeDays(info.dueDate, today));
+    if (info.kmLeft !== undefined) parts.push(`${Math.abs(info.kmLeft).toLocaleString("fa-IR")} کیلومتر ${info.kmLeft < 0 ? "گذشته" : "مانده"}`);
     out.push({
-      id: "p" + p.id,
+      ...service,
+      date: info.dueDate,
       tone: info.status === "overdue" ? "red" : "amber",
-      emoji: p.emoji || "🔧",
-      title: `${p.title}${v ? ` · ${vehicleTitle(v)}` : ""}`,
       detail: parts.join(" · ") || "نزدیک موعد",
-      route: v ? "/area/garage" : `/area/${areaOfItem("periodic", p, d.settings.areaOverrides)}`,
       rank: info.status === "overdue" ? 0 : 4,
     });
   });
   d.dates.forEach((x) => {
-    const { days } = dateDaysLeft(x, today);
+    const { date, days } = dateDaysLeft(x, today);
     const windowDays = x.cardId ? 60 : 30;
     if (days > windowDays) return;
     out.push({
       id: "d" + x.id,
+      target: { type: "dates", id: x.id },
       tone: days <= 14 ? "red" : "amber",
-      emoji: x.documentId ? "🗂️" : x.cardId ? "💳" : "📅",
+      date,
       title: x.title,
       detail: days < 0 ? `منقضی شده (${relativeDays(x.date, today)})` : days === 0 ? "امروز سررسید است" : `${fa(days)} روز تا سررسید`,
-      route: x.documentId
-        ? "/area/personal"
-        : x.cardId
-          ? "/area/finance"
-          : x.vehicleId
-            ? "/area/garage"
-            : ["insurance", "inspection", "bill", "installment"].includes(x.category)
-              ? `/area/${areaOfItem("dates", x, d.settings.areaOverrides)}`
-              : "/dates",
       rank: days < 0 ? 0 : days <= 7 ? 2 : 5,
     });
   });
@@ -65,7 +93,18 @@ export function computeAlerts(d: Data, today = todayISO()): AlertItem[] {
     .filter((x) => !x.settled && x.due && diffDays(x.due, today) <= 7)
     .forEach((x) => {
       const days = diffDays(x.due!, today);
-      out.push({ id: "b" + x.id, tone: days < 0 ? "red" : "amber", emoji: x.direction === "owe" ? "📤" : "📥", title: `${x.direction === "owe" ? "پرداخت به" : "دریافت از"} ${x.person}`, detail: days < 0 ? `${fa(-days)} روز تأخیر` : days === 0 ? "امروز" : `${fa(days)} روز مانده`, route: "/money", rank: days < 0 ? 1 : 4 });
+      out.push({
+        id: "b" + x.id, target: { type: "debts", id: x.id }, date: x.due, tone: days < 0 ? "red" : "amber",
+        title: `${x.direction === "owe" ? "پرداخت به" : "دریافت از"} ${x.person}`,
+        detail: days < 0 ? `${fa(-days)} روز تأخیر` : days === 0 ? "امروز" : `${fa(days)} روز مانده`, rank: days < 0 ? 1 : 4,
+      });
     });
-  return out.sort((a, b) => a.rank - b.rank);
+  for (const { warranty, ...item } of homeDeadlines(d.homeItems)) {
+    const days = diffDays(item.date, today);
+    if (warranty ? days < 0 || days > 60 : days > 14) continue;
+    out.push({ ...item, tone: days < 0 ? "red" : "amber", detail: relativeDays(item.date, today), rank: days < 0 ? 1 : warranty ? 5 : 4 });
+  }
+  out.sort((a, b) => a.rank - b.rank || (a.date ?? "").localeCompare(b.date ?? ""));
+  cache = { data: d, day: today, alerts: out };
+  return out;
 }

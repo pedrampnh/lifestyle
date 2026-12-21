@@ -1,10 +1,12 @@
 "use client";
-import type { ReactNode } from "react";
-import { AREAS } from "@/lib/areas";
+import { useState } from "react";
+import { findArea } from "@/lib/areas";
+import { navigate } from "@/lib/nav";
+import { useSaveStatus } from "@/lib/store";
 import { ROUTE_META, TOOL_PATHS, type NavPath } from "@/lib/config";
 import { Icon } from "./ui";
 
-function NavLink({ path, current, onClick, badge }: { path: NavPath; current: string; onClick?: () => void; badge?: ReactNode }) {
+function NavLink({ path, current, onClick }: { path: NavPath; current: string; onClick?: () => void }) {
   const meta = ROUTE_META[path];
   const active = path === current;
   return (
@@ -12,42 +14,47 @@ function NavLink({ path, current, onClick, badge }: { path: NavPath; current: st
       href={`#${path}`}
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-3 rounded-xl border-r-2 px-3 py-2 text-sm font-medium transition ${active ? "border-brand bg-brand-soft text-brand" : "border-transparent text-muted hover:bg-surface2 hover:text-ink"}`}
+      title={meta.label}
+      aria-label={meta.label}
+      className="side-link"
     >
-      <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${active ? "bg-brand text-brand-ink" : "bg-surface2"}`}>
-        <Icon name={meta.icon} className="h-[18px] w-[18px]" />
-      </span>
-      <span className="min-w-0 flex-1 truncate">{meta.label}</span>
-      {badge}
+      <Icon name={meta.icon} className="size-[21px]" />
+      <span>{meta.label}</span>
     </a>
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+export function Navigation({ current, onNavigate, areaOrder, onExpand }: { current: string; onNavigate?: () => void; areaOrder: string[]; onExpand?: () => void }) {
+  const inArea = current.startsWith("/area/");
+  const [expanded, setExpanded] = useState(inArea);
+  const status = useSaveStatus();
+  const link = (path: NavPath) => <NavLink key={path} path={path} current={current} onClick={onNavigate} />;
   return (
-    <div className="mb-3">
-      <div className="px-3 pb-1 pt-2 text-[10.5px] font-bold tracking-wide text-muted">{title}</div>
-      <div className="space-y-0.5">{children}</div>
+    <div className="side-links">
+      {link("/")}
+      <button type="button" className="side-link" title="بخش‌های زندگی" aria-label="بخش‌های زندگی" aria-expanded={expanded && !onExpand}
+        data-current={inArea && (!expanded || !!onExpand)} onClick={() => { if (onExpand) onExpand(); setExpanded(onExpand ? true : !expanded); }}>
+        <Icon name="grid" className="size-[21px]" />
+        <span>بخش‌های زندگی</span>
+        <Icon name="chevron" className={`side-caret mr-auto size-4 transition-transform ${expanded ? "rotate-90" : "-rotate-90"}`} />
+      </button>
+      {expanded && !onExpand && <div className="side-areas anim-fade">
+        {areaOrder.map(findArea).map(a => a && link(a.path))}
+      </div>}
+      <div className="side-title"><span>ابزارها</span></div>
+      {TOOL_PATHS.map(link)}
+      <div className="side-foot">
+        <button type="button" className="side-link" aria-label="پشتیبان‌گیری" title="پشتیبان‌گیری" onClick={() => {
+          onNavigate?.();
+          if (current === "/settings") document.getElementById("backup")?.scrollIntoView();
+          else navigate("/settings", { section: "backup" });
+        }}><Icon name="cloud" className="size-[21px]" /><span>پشتیبان‌گیری</span></button>
+        {link("/settings")}
+      </div>
+      <div className="local-status" aria-live="polite">
+        <Icon name="shield" className="size-[18px]" />
+        <span>{status === "saving" ? "در حال ذخیره…" : status === "saved" || status === "local" ? "ذخیره روی این دستگاه" : "ذخیره نیاز به بررسی دارد"}</span>
+      </div>
     </div>
-  );
-}
-
-export function Navigation({ current, onNavigate, alertCount = 0, areaOrder }: { current: string; onNavigate?: () => void; alertCount?: number; areaOrder: string[] }) {
-  const orderedAreas = areaOrder.map((id) => AREAS.find((a) => a.id === id)).filter((a): a is (typeof AREAS)[number] => !!a);
-  return (
-    <>
-      <Group title="شروع">
-        <NavLink path="/" current={current} onClick={onNavigate} badge={alertCount > 0 && <span className="rounded-full bg-red-500 px-1.5 text-[10px] text-white">{alertCount.toLocaleString("fa-IR")}</span>} />
-      </Group>
-      <Group title="بخش‌های زندگی">
-        {orderedAreas.map((a) => <NavLink key={a.id} path={a.path} current={current} onClick={onNavigate} />)}
-      </Group>
-      <Group title="ابزارهای مشترک">
-        {TOOL_PATHS.map((p) => <NavLink key={p} path={p} current={current} onClick={onNavigate} />)}
-      </Group>
-      <Group title="برنامه">
-        <NavLink path="/settings" current={current} onClick={onNavigate} />
-      </Group>
-    </>
   );
 }

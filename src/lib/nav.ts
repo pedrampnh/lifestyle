@@ -46,6 +46,11 @@ function onDocumentClick(e: MouseEvent) {
   if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
   if (a.origin !== location.origin || a.pathname !== location.pathname || a.search !== location.search) return;
   if (a.hash === location.hash) return; // همان نشانی؛ مرورگر مدخل تازه‌ای در تاریخچه نمی‌سازد
+  if (window.history.state?.zyOverlay && a.hash.startsWith("#/")) {
+    e.preventDefault();
+    navigate(a.hash.slice(1));
+    return;
+  }
   pushPending = true;
 }
 
@@ -73,6 +78,14 @@ export function navigate(path: string, data?: Record<string, string>) {
   const hash = `#${path}`;
   if (location.hash === hash) return;
   pushPending = true;
+  // A drawer already pushed a Back entry. Reuse it for its destination so
+  // the user does not have to press Back twice to leave the previous page.
+  if (window.history.state?.zyOverlay) {
+    const oldURL = location.href;
+    window.history.replaceState(null, "", hash);
+    window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: location.href }));
+    return;
+  }
   location.hash = hash;
 }
 

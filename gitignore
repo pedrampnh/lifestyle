@@ -1,0 +1,8 @@
+node_modules/
+dist/
+preview/personal-life/
+preview/*.zip
+*.log
+.env
+.env.*.local
+.env.local

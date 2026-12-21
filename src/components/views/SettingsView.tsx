@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { DATA_KEYS, exportData, getState, importData, setSettings, useStore, wipeAll, type Data } from "@/lib/store";
-import { fa, formatJalali } from "@/lib/jalali";
+import { DATA_KEYS, getState, importData, setSettings, useStore, wipeAll, type Data } from "@/lib/store";
+import { fa, formatJalali, localDateOf } from "@/lib/jalali";
 import { usePwa, showNotification } from "@/lib/pwa";
-import { AREA_PATHS, DEFAULT_AREA_ORDER, DEFAULT_BOTTOM_NAV, ROUTE_META, isNavPath, type NavPath } from "@/lib/config";
-import { AREAS } from "@/lib/areas";
+import { AREA_PATHS, DEFAULT_BOTTOM_NAV, ROUTE_META, isNavPath, type NavPath } from "@/lib/config";
+import { AreaOrder } from "../AreaOrder";
+import { downloadBackup } from "@/lib/backup";
 import { clearIntent, peekIntent } from "@/lib/nav";
 import { Btn, Card, Field, Icon, IconBtn, PageHeader, Segmented, confirmDelete, toast } from "../ui";
 
@@ -71,35 +72,22 @@ export default function SettingsView() {
     if (p === "/" || i < 0 || j < 1 || j >= bottomNav.length) return;
     setSettings({ bottomNav: move(bottomNav, i, j) });
   };
-  const moveArea = (id: string, dir: -1 | 1) => {
-    const order = settings.areaOrder;
-    const i = order.indexOf(id);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= order.length) return;
-    setSettings({ areaOrder: move(order, i, j) });
-  };
-
   const download = () => {
-    const blob = new Blob([exportData({ includeCvv: includeCvvInBackup })], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `zendegi-yar-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    setSettings({ lastBackup: new Date().toISOString() });
-    toast("فایل پشتیبان ذخیره شد");
+    if (includeCvvInBackup && !confirmDelete("کدهای CVV2 بدون رمزگذاری در فایل قرار می‌گیرند. مطمئنی؟")) return;
+    try {
+      downloadBackup({ includeCvv: includeCvvInBackup });
+      setIncludeCvvInBackup(false);
+      setSettings({ lastBackup: new Date().toISOString() });
+      toast("دانلود پشتیبان شروع شد.");
+    } catch { toast("دانلود انجام نشد. فضای دستگاه را بررسی کن."); }
   };
 
   const upload = async (f?: File) => {
     if (!f) return;
     try {
       const text = await f.text();
-      if (!confirmDelete("داده‌های فعلی با محتوای فایل جایگزین می‌شود. ادامه می‌دهید؟")) return;
-      importData(text);
-      toast("اطلاعات با موفقیت بازیابی شد ✅");
+      const applied = importData(text, count => confirmDelete(`فایل شامل ${fa(count)} مورد است. بخش‌های موجود در فایل جایگزین داده‌های فعلی می‌شوند. ادامه می‌دهی؟`));
+      if (applied) toast("اطلاعات بازیابی شد.");
     } catch (e) {
       toast((e as Error).message || "فایل نامعتبر است");
     } finally {
@@ -110,39 +98,26 @@ export default function SettingsView() {
   const notif = async () => {
     if (!(window as unknown as { Notification?: unknown }).Notification) return toast("مرورگر شما از اعلان پشتیبانی نمی‌کند");
     if (settings.notify) return setSettings({ notify: false });
-    const p = await Notification.requestPermission();
+    let p: NotificationPermission;
+    try { p = await Notification.requestPermission(); } catch { return toast("درخواست مجوز در این مرورگر ممکن نیست."); }
     if (p === "granted") {
       setSettings({ notify: true });
-      showNotification("زندگی‌یار", "اعلان‌ها فعال شد؛ سررسیدها را به تو یادآوری می‌کنم 🔔");
+      showNotification("زندگی‌یار", "اعلان‌ها فعال شد؛ سررسیدها را به تو یادآوری می‌کنم.");
     } else toast("اجازه اعلان داده نشد");
   };
 
   return (
     <div>
-      <PageHeader title="تنظیمات" sub="فقط بخش‌های فعال برنامه را از اینجا مدیریت کن." />
+      <PageHeader title="تنظیمات" sub="ظاهر، ترتیب بخش‌ها و پشتیبان‌گیری از اطلاعات" />
 
       <Section title="ظاهر">
         <Field label="پوسته">
-          <Segmented value={settings.theme} onChange={(v) => setSettings({ theme: v })} options={[{ v: "system", label: "🖥️ سیستم" }, { v: "light", label: "☀️ روشن" }, { v: "dark", label: "🌙 تیره" }]} />
+          <Segmented value={settings.theme} onChange={(v) => setSettings({ theme: v })} options={[{ v: "system", label: "سیستم" }, { v: "light", label: "روشن" }, { v: "dark", label: "تیره" }]} />
         </Field>
       </Section>
 
-      <Section title="ترتیب بخش‌های زندگی" desc="همین ۸ بخش در خانه، سایدبار و منوی کشویی نمایش داده می‌شوند.">
-        <div className="space-y-1.5">
-          {settings.areaOrder.map((id, i) => {
-            const a = AREAS.find((x) => x.id === id);
-            if (!a) return null;
-            return (
-              <div key={id} className="flex items-center gap-2 rounded-xl border border-line bg-surface2 px-3 py-2">
-                <span className="grid h-8 w-8 place-items-center rounded-lg bg-surface text-lg">{a.emoji}</span>
-                <span className="flex-1 text-sm font-medium">{a.label}</span>
-                <IconBtn name="chevron" label="بالا" onClick={() => moveArea(id, -1)} className={i === 0 ? "opacity-30" : "rotate-90"} />
-                <IconBtn name="chevron" label="پایین" onClick={() => moveArea(id, 1)} className={i === settings.areaOrder.length - 1 ? "opacity-30" : "-rotate-90"} />
-              </div>
-            );
-          })}
-        </div>
-        <Btn v="ghost" s="sm" onClick={() => setSettings({ areaOrder: [...DEFAULT_AREA_ORDER] })}>بازگرداندن ترتیب پیش‌فرض</Btn>
+      <Section title="ترتیب بخش‌های زندگی" desc="تغییرات در خانه و منوی برنامه اعمال می‌شوند.">
+        <AreaOrder order={settings.areaOrder} onChange={areaOrder => setSettings({ areaOrder })} />
       </Section>
 
       <Section title="نوار پایین موبایل" desc="فقط خانه و بخش‌های زندگی می‌توانند در نوار پایین باشند.">
@@ -154,8 +129,8 @@ export default function SettingsView() {
                 <Icon name={meta.icon} className="h-4 w-4 text-muted" />
                 <span className="flex-1 text-sm">{meta.label}</span>
                 <div className="flex items-center gap-1">
-                  <IconBtn name="chevron" label="بالا" onClick={() => moveBottom(p, -1)} className={i === 0 ? "opacity-30" : "rotate-90"} />
-                  <IconBtn name="chevron" label="پایین" onClick={() => moveBottom(p, 1)} className={i === bottomNav.length - 1 ? "opacity-30" : "-rotate-90"} />
+                  <IconBtn name="chevron" label={`بالا بردن ${meta.label}`} onClick={() => moveBottom(p, -1)} disabled={i < 2} className="rotate-90" />
+                  <IconBtn name="chevron" label={`پایین بردن ${meta.label}`} onClick={() => moveBottom(p, 1)} disabled={i === 0 || i === bottomNav.length - 1} className="-rotate-90" />
                   {p !== "/" && <IconBtn name="x" label="حذف" onClick={() => toggleBottom(p)} />}
                 </div>
               </div>
@@ -172,44 +147,44 @@ export default function SettingsView() {
         </div>
       </Section>
 
-      <Section title="اپلیکیشن و اعلان‌ها" desc={online ? "🟢 آنلاین؛ برنامه به‌صورت کامل آفلاین هم کار می‌کند." : "🟠 آفلاین؛ همه‌چیز روی دستگاه تو ذخیره می‌شود."}>
+      <Section title="اپلیکیشن و اعلان‌ها" desc={online ? "آنلاین هستی. ثبت و ویرایش اطلاعات به اینترنت نیاز ندارد." : "آفلاین هستی. اطلاعات روی همین دستگاه ذخیره می‌شود."}>
         {standalone ? (
-          <div className="text-sm text-emerald-600 dark:text-emerald-400">✅ برنامه روی دستگاه نصب شده است.</div>
+          <div className="text-sm text-emerald-600 dark:text-emerald-400">برنامه روی دستگاه نصب شده است.</div>
         ) : canInstall ? (
-          <Btn onClick={install} className="w-full">📲 نصب برنامه روی دستگاه</Btn>
+          <Btn onClick={install} className="w-full">نصب برنامه روی دستگاه</Btn>
         ) : (
           <div className="text-xs text-muted">برای نصب: در مرورگر گزینه «افزودن به صفحه اصلی / Install app» را بزن.</div>
         )}
         <label className="flex cursor-pointer items-center justify-between rounded-xl bg-surface2 px-3 py-2.5">
-          <span className="text-sm">🔔 اعلان سررسیدها (هنگام باز بودن برنامه)</span>
+          <span className="text-sm">اعلان سررسیدها (هنگام باز بودن برنامه)</span>
           <input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" checked={settings.notify} onChange={notif} />
         </label>
       </Section>
 
-      <Section title="پشتیبان‌گیری" desc={settings.lastBackup ? `آخرین پشتیبان: ${formatJalali(settings.lastBackup.slice(0, 10))}` : "هنوز پشتیبانی گرفته نشده است. داده‌ها فقط روی همین دستگاه ذخیره‌اند."}>
+      <Section id="backup" title="پشتیبان‌گیری" desc={settings.lastBackup ? `آخرین پشتیبان: ${formatJalali(localDateOf(settings.lastBackup))}` : "هنوز پشتیبانی گرفته نشده است. داده‌ها فقط روی همین دستگاه ذخیره‌اند."}>
         <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface2 px-3 py-2 text-xs text-muted">
           <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={includeCvvInBackup} onChange={(e) => setIncludeCvvInBackup(e.target.checked)} />
           شامل شدن کد CVV2 کارت‌های بانکی در فایل پشتیبان (پیش‌فرض: برای امنیت حذف می‌شود)
         </label>
         <div className="grid grid-cols-2 gap-2">
-          <Btn v="soft" onClick={download}>⬇️ دریافت فایل پشتیبان</Btn>
-          <Btn v="ghost" onClick={() => fileRef.current?.click()}>⬆️ بازیابی از فایل</Btn>
+          <Btn v="soft" onClick={download}><Icon name="download" /> دریافت پشتیبان</Btn>
+          <Btn v="ghost" onClick={() => fileRef.current?.click()}><Icon name="upload" /> بازیابی از فایل</Btn>
         </div>
         <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
       </Section>
 
-      <Section title="اطلاعات ذخیره‌شده">
+      <Section title="مدیریت اطلاعات">
         <div className="text-sm text-muted">{fa(total)} رکورد روی این دستگاه ذخیره شده است.</div>
         <Btn v="danger" onClick={() => {
-          if (confirmDelete("همه اطلاعات برنامه برای همیشه پاک می‌شود. مطمئنی؟") && confirmDelete("آخرین هشدار: این کار قابل بازگشت نیست!")) {
+          if (confirmDelete("همه اطلاعات برنامه به جز تنظیمات ظاهری و دسته‌بندی‌ها برای همیشه پاک می‌شود. مطمئنی؟") && confirmDelete("آخرین هشدار: این کار قابل بازگشت نیست!")) {
             const keep = getState().settings;
             wipeAll();
-            setSettings({ ...keep });
+            setSettings({ ...keep, areaOverrides: {}, lastBackup: "", budget: 0, notify: false });
             toast("همه اطلاعات پاک شد");
           }
-        }}>🗑️ پاک‌کردن همه اطلاعات</Btn>
+        }}>پاک‌کردن همه اطلاعات</Btn>
       </Section>
-      <p className="py-4 text-center text-xs text-muted">زندگی‌یار · نسخه ۲ · زندگی مرتب‌تر در ۸ بخش ✨</p>
+      <p className="py-4 text-center text-xs text-muted">زندگی‌یار</p>
     </div>
   );
 }

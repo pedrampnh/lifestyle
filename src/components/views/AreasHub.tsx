@@ -1,72 +1,124 @@
-"use client";
-import { useStore, dateDaysLeft } from "@/lib/store";
+import { useMemo, useState } from "react";
+import { setSettings, toggleTask, useStore, type Data } from "@/lib/store";
+import { assetUrl } from "@/lib/pwa";
 import { computeAlerts } from "@/lib/alerts";
-import { AREAS, areaOfItem, type AreaId } from "@/lib/areas";
-import { fa, formatJalali, todayISO } from "@/lib/jalali";
-import { Icon } from "../ui";
+import { areaSummaries } from "@/lib/overview";
+import { findArea, type AreaId } from "@/lib/areas";
+import { fa, formatJalali, todayISO, weekdayIndex, WEEKDAYS } from "@/lib/jalali";
+import { AreaOrder } from "../AreaOrder";
+import { useEditor } from "../editor-context";
+import { Btn, Icon, Modal, toast } from "../ui";
 
-/* صفحهٔ اصلی فقط بخش‌های زندگی و هشدارهایشان را دارد. */
-export default function AreasHub() {
-  const data = useStore((s) => s);
-  const today = todayISO();
-  const ov = data.settings.areaOverrides;
-  const alerts = computeAlerts(data, today);
-  const orderedAreas = data.settings.areaOrder.map((id) => AREAS.find((a) => a.id === id)).filter((a): a is (typeof AREAS)[number] => !!a);
+const captions: Record<AreaId, string> = {
+  garage: "خودرو، سرویس و بیمه",
+  home: "قبض‌ها، خرید و وسایل خانه",
+  work: "پروژه‌ها، جلسات و قراردادها",
+  personal: "مدارک، عادت‌ها و اهداف",
+  family: "دیدارها، تولدها و مناسبت‌ها",
+  health: "ورزش، تغذیه و معاینات",
+  learning: "کتاب‌ها، مهارت‌ها و دوره‌ها",
+  finance: "بودجه، اقساط و پس‌انداز",
+};
 
-  const statsOf = (id: AreaId) => {
-    const is = (c: Parameters<typeof areaOfItem>[0], item: { id: string; category?: string; vehicleId?: string | null }) => areaOfItem(c, item, ov) === id;
-    const openTasks = data.tasks.filter((t) => !t.done && is("tasks", t)).length;
-    const soon = data.dates.filter((d) => is("dates", d) && dateDaysLeft(d, today).days >= 0 && dateDaysLeft(d, today).days <= 30).length;
-    const total = data.tasks.filter((t) => is("tasks", t)).length + data.dates.filter((d) => is("dates", d) && !d.documentId).length + data.periodic.filter((p) => is("periodic", p)).length + data.habits.filter((h) => is("habits", h)).length + data.shop.filter((s) => is("shop", s)).length + data.notes.filter((n) => is("notes", n)).length + data.txns.filter((t) => is("txns", t)).length + data.vehicles.filter((v) => is("vehicles", v)).length + data.homeItems.filter((h) => is("homeItems", h)).length + data.bankCards.filter((c) => is("bankCards", c)).length + data.personalDocuments.filter((d) => is("personalDocuments", d)).length;
-    return { openTasks, soon, total };
-  };
-
+function Today({ data, today }: { data: Data; today: string }) {
+  const open = useEditor();
+  const tasks = data.tasks.filter(t => !t.done && t.due && t.due <= today)
+    .sort((a, b) => a.due!.localeCompare(b.due!) || b.priority - a.priority || (a.time || "24").localeCompare(b.time || "24"));
+  const events = computeAlerts(data, today).filter(a => a.target.type !== "tasks" && a.date === today);
+  const total = tasks.length + events.length;
   return (
-    <div className="space-y-6">
-      <section>
-        <p className="text-xs text-muted">{formatJalali(today, { weekday: true })}</p>
-        <h1 className="mt-1 text-2xl font-extrabold">زندگی‌یار</h1>
-        <p className="mt-1 text-sm text-muted">همه‌چیز زندگی‌ات در هشت بخش مرتب شده است. یکی را انتخاب کن.</p>
-      </section>
-
-      {alerts.length > 0 && (
-        <section className="space-y-2 rounded-3xl border border-red-500/20 bg-red-500/5 p-4">
-          <div className="text-sm font-bold text-red-600 dark:text-red-400">🔔 {fa(alerts.length)} مورد نیازمند توجه</div>
-          {alerts.slice(0, 4).map((a) => (
-            <a key={a.id} href={`#${a.route}`} className="flex items-center gap-3 rounded-2xl bg-surface px-3 py-2.5 text-sm transition hover:bg-surface2">
-              <span className="text-lg">{a.emoji}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold">{a.title}</span>
-                <span className="block truncate text-[11px] text-muted">{a.detail}</span>
-              </span>
-              <Icon name="back" className="h-4 w-4 text-muted" />
-            </a>
-          ))}
-        </section>
+    <section aria-labelledby="today-heading" className="today-section">
+      <div className="section-heading">
+        <h2 id="today-heading">برنامه امروز</h2>
+        <a className="text-action" href="#/calendar">مشاهده تقویم <Icon name="arrow" className="size-[17px]" /></a>
+      </div>
+      {total === 0 ? (
+        <div className="agenda-empty">
+          <img src={assetUrl("art/calendar.webp")} width="60" height="60" alt="" />
+          <p>هنوز کاری برای امروز ثبت نکردی.</p>
+          <Btn v="soft" onClick={() => open({ type: "tasks", date: today })}><Icon name="plus" className="size-[18px]" /> افزودن کار</Btn>
+        </div>
+      ) : (
+        <div className="agenda">
+          {tasks.map(t => <div key={t.id} className="agenda-row">
+            <button className="agenda-check" aria-label={`انجام ${t.title}`} onClick={() => { toggleTask(t.id); toast(t.repeat === "none" ? "کار انجام شد." : "نوبت بعدی کار تنظیم شد."); }}><Icon name="check" className="size-4" /></button>
+            <button onClick={() => open({ type: "tasks", id: t.id })} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-right">
+              <span className="flex-1 font-semibold">{t.title}</span>
+              {t.due! < today ? <span className="text-xs text-red-700 dark:text-red-400">عقب‌افتاده</span> : t.time && <time className="text-muted" dir="ltr">{fa(t.time)}</time>}
+              <Icon name="chevron" className="size-4 text-muted" />
+            </button>
+          </div>)}
+          {events.map(d => <button type="button" key={d.id} className="agenda-row" onClick={() => open(d.target)}>
+            <Icon name="calendar" className="size-5 text-brand" />
+            <span className="flex-1 text-right font-semibold">{d.title}</span>
+            <Icon name="chevron" className="size-4 text-muted" />
+          </button>)}
+          <button type="button" onClick={() => open({ type: "tasks", date: today })} className="text-action"><Icon name="plus" /> افزودن کار</button>
+        </div>
       )}
+    </section>
+  );
+}
 
-      <section className="grid gap-3 sm:grid-cols-2" aria-label="بخش‌های زندگی">
-        {orderedAreas.map((a) => {
-          const s = statsOf(a.id);
-          return (
-            <a key={a.id} href={`#${a.path}`} className={`group relative overflow-hidden rounded-3xl bg-gradient-to-br ${a.gradient} p-5 text-white shadow-md transition hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.99]`}>
-              <div className="absolute -left-6 -top-6 text-[92px] opacity-15 transition group-hover:scale-110">{a.emoji}</div>
-              <div className="relative flex items-start gap-3">
-                <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/20 text-2xl">{a.emoji}</div>
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-lg font-extrabold">{a.label}</h2>
-                  <p className="mt-0.5 text-xs leading-5 opacity-90">{a.tagline}</p>
-                </div>
-              </div>
-              <div className="relative mt-4 flex flex-wrap gap-1.5 text-[11px]">
-                <span className="rounded-full bg-white/20 px-2.5 py-1">{fa(s.total)} مورد</span>
-                <span className="rounded-full bg-white/20 px-2.5 py-1">{fa(s.openTasks)} کار باز</span>
-                {s.soon > 0 && <span className="rounded-full bg-white px-2.5 py-1 font-bold text-slate-800">{fa(s.soon)} یادآور نزدیک</span>}
-              </div>
-            </a>
-          );
-        })}
+export default function AreasHub() {
+  const data = useStore(s => s);
+  const today = todayISO();
+  const summaries = useMemo(() => areaSummaries(data, today), [data, today]);
+  const alertCount = useMemo(() => computeAlerts(data, today).length, [data, today]);
+  const openEditor = useEditor();
+  const [order, setOrder] = useState<string[]>();
+  return (
+    <div className="overview">
+      <header className="welcome">
+        <img className="welcome-art" src={assetUrl("art/morning.webp")} alt="" width="1760" height="576" fetchPriority="high" />
+        <div className="welcome-copy">
+          <h1>سلام، روزت بخیر!</h1>
+          <a href="#/calendar" className="welcome-date">
+            <Icon name="calendar" className="size-[19px]" />
+            <time dateTime={today}>{WEEKDAYS[weekdayIndex(today)]}، {formatJalali(today)}</time>
+          </a>
+          {alertCount > 0 && <button type="button" className="welcome-alert" onClick={() => openEditor({ type: "alerts" })}>
+            {fa(alertCount)} مورد نیازمند توجه <Icon name="arrow" className="size-4" />
+          </button>}
+        </div>
+      </header>
+
+      <section className="area-directory" aria-labelledby="areas-heading">
+        <div className="section-heading">
+          <h2 id="areas-heading">بخش‌های زندگی</h2>
+          <button type="button" className="arrange-action" onClick={() => setOrder(data.settings.areaOrder)}>
+            <Icon name="sliders" className="size-[18px]" /> ویرایش چیدمان
+          </button>
+        </div>
+        <div className="area-grid">
+          {data.settings.areaOrder.map(findArea).map(a => {
+            if (!a) return null;
+            const { total, open, soon } = summaries[a.id];
+            return <a key={a.id} data-area={a.id} className="area-link" href={`#${a.path}`}>
+              <img className="area-art" src={assetUrl(`art/${a.id}.webp`)} alt="" width="88" height="78" />
+              <Icon name="chevron" className="area-arrow" />
+              <h3>{a.label}</h3>
+              <p>{captions[a.id]}</p>
+              {total + soon > 0 && <span className="area-summary">
+                {total > 0 && <span>{fa(total)} مورد</span>}
+                {open > 0 && <span>{fa(open)} کار باز</span>}
+                {soon > 0 && <span>{fa(soon)} یادآور نزدیک</span>}
+              </span>}
+            </a>;
+          })}
+        </div>
       </section>
+      <Today data={data} today={today} />
+      <Modal title="ویرایش چیدمان" open={!!order} onClose={() => setOrder(undefined)}>
+        {order && <>
+          <p className="mb-3 text-sm leading-6 text-muted">ترتیب بخش‌ها را با دکمه‌های بالا و پایین تغییر بده.</p>
+          <AreaOrder order={order} onChange={setOrder} />
+          <div className="form-actions mt-4 flex gap-2">
+            <Btn className="flex-1" onClick={() => { setSettings({ areaOrder: order }); setOrder(undefined); toast("چیدمان ذخیره شد."); }}>ذخیره چیدمان</Btn>
+            <Btn v="ghost" onClick={() => setOrder(undefined)}>انصراف</Btn>
+          </div>
+        </>}
+      </Modal>
     </div>
   );
 }

@@ -1,10 +1,10 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { addItem, dateDaysLeft, periodicInfo, removeItem, updateItem, useData, type LogEntry, type Vehicle } from "@/lib/store";
 import { findArea, templateTabLabel } from "@/lib/areas";
 import { fa, formatJalali, todayISO } from "@/lib/jalali";
-import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, fileToResizedDataUrl, vehiclePhotoFingerprint, vehicleTitle } from "@/lib/vehicles";
+import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, fileToResizedDataUrl, vehicleTitle } from "@/lib/vehicles";
 import { PHOTO_FAILED_MESSAGE, trackGeneration, useGenerating } from "@/lib/garage-image";
 import { resolveAutomaticCarPhoto, resolveManualRealCarPhoto, styleVehiclePhoto } from "@/lib/car-photo-service";
 import { CAR_TEMPLATES, DEFAULT_CAR_TEMPLATE, type CarTemplateId } from "@/lib/car-templates";
@@ -12,7 +12,7 @@ import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, 
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
 import { GarageHero, CarSilhouette } from "./GarageHero";
-import { safeHttpUrl } from "@/lib/validators";
+import { isValidVin, safeHttpUrl, toLatinDigits } from "@/lib/validators";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
 import {
   G_DATES,
@@ -39,7 +39,8 @@ async function autoPhoto(id: string, v: { name: string; brand?: string; brandEn?
   }
 }
 
-function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClose: () => void; onCreated?: (id: string) => void }) {
+export function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClose: () => void; onCreated?: (id: string) => void }) {
+  const [findPhoto, setFindPhoto] = useState(false);
   const knownBrand = BRANDS.some((b) => b.fa === initial?.brand);
   const knownColor = COLORS.some((c) => c.fa === initial?.color);
   const generatedName = [initial?.brand, initial?.model].filter(Boolean).join(" ");
@@ -71,23 +72,20 @@ function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClo
         const model = f.model.trim();
         const name = f.name.trim() || [brandFa, model].filter(Boolean).join(" ");
         if (!name) return toast("حداقل سازنده یا نام خودرو را وارد کن");
+        if (f.vin.trim() && f.vin !== initial?.vin && !isValidVin(f.vin)) return toast("شماره شاسی معتبر نیست. باید ۱۷ حرف یا رقم باشد.");
         const data = {
           name,
           brand: brandFa || undefined,
           brandEn: brandEn || undefined,
           model: model || undefined,
-        color: colorLabel || undefined,
-        plate: f.plate,
-        vin: f.vin.trim().toUpperCase() || undefined,
-        year: f.year,
+          color: colorLabel || undefined,
+          plate: f.plate.trim(),
+          vin: f.vin.trim().toUpperCase() || undefined,
+          year: f.year,
           fuel: f.fuel,
           odometer: f.odometer ?? 0,
           notes: f.notes,
         };
-        // عکس فقط وقتی دوباره ساخته می‌شود که هویت انگلیسی خودرو واقعاً عوض شده باشد
-        const specsChanged = !!initial && vehiclePhotoFingerprint(initial) !== vehiclePhotoFingerprint(data);
-        const oldCommonsPhoto = !!initial?.photoUrl && initial.photoSource?.includes("wikimedia.org") && initial.photoProvider !== "ai";
-        const needPhoto = !initial || specsChanged || !initial.photoUrl || oldCommonsPhoto;
         let id: string;
         if (initial) {
           updateItem("vehicles", initial.id, data);
@@ -97,7 +95,8 @@ function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClo
           onCreated?.(id);
         }
         onClose();
-        if (needPhoto && (data.brandEn || data.model || data.name)) void autoPhoto(id, data);
+        toast("خودرو ذخیره شد.");
+        if (findPhoto && (data.brandEn || data.model || data.name)) void autoPhoto(id, data);
       }}
       extra={
         initial && (
@@ -218,11 +217,17 @@ function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClo
         </Field>
       </div>
       <Field label="شماره شاسی / VIN (اختیاری)" hint="۱۷ کاراکتر انگلیسی/عدد، بدون I، O و Q">
-        <input className={`${inputCls} text-left font-mono`} dir="ltr" inputMode="text" maxLength={17} value={f.vin} onChange={(e) => set("vin", e.target.value.toUpperCase())} placeholder="مثلاً VF1XXXXXXXXXXXXXX" />
+        <input className={`${inputCls} text-left font-mono`} dir="ltr" inputMode="text" maxLength={17} value={f.vin} onChange={(e) => set("vin", toLatinDigits(e.target.value).toUpperCase())} placeholder="مثلاً VF1XXXXXXXXXXXXXX" />
       </Field>
       <Field label="یادداشت">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="بیمه‌نامه، نمایندگی، توضیح…" />
       </Field>
+      <label className="flex items-start gap-2 text-sm leading-6">
+        <input className="mt-1 size-4 shrink-0" type="checkbox" checked={findPhoto} onChange={e => setFindPhoto(e.target.checked)} />
+        <span>جستجوی آنلاین عکس پس از ثبت
+          <span className="block text-xs leading-5 text-muted">برای جستجو، مشخصات مدل و رنگ به سرویس عکس فرستاده می‌شود. عکس فعلی فقط در صورت موفقیت جایگزین می‌شود.</span>
+        </span>
+      </label>
     </Form>
   );
 }
@@ -504,7 +509,7 @@ export function LogForm({
               <option value="">بدون خودرو</option>
               {vehicles.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {vehicleTitle(v)}
+                  <span className="max-w-[10rem] truncate">{vehicleTitle(v)}</span>
                 </option>
               ))}
             </select>
@@ -577,7 +582,7 @@ export function LogForm({
             <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
           </Field>
           <Field label="عنوان">
-            <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+            <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
           </Field>
         </div>
         <UnifiedTemplateFields
@@ -605,7 +610,7 @@ export function LogForm({
           <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
         </Field>
         <Field label="عنوان">
-          <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: تعمیر گیربکس" />
+          <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: تعمیر گیربکس" />
         </Field>
       </div>
       <Field label="خودرو (اختیاری)" hint="می‌توانی فعلاً بدون خودرو ثبت کنی و بعداً آن را متصل کنی.">
@@ -834,9 +839,9 @@ function GarageOverview({ vehicle, onGoto }: { vehicle: Vehicle; onGoto: (tab: s
     const rank = { overdue: 0, soon: 1, ok: 2, unknown: 3 };
     return periodicAll
       .filter((p) => p.vehicleId === vehicle.id)
-      .map((p) => ({ p, info: periodicInfo(p, vehicle) }))
+      .map((p) => ({ p, info: periodicInfo(p, vehicle, today) }))
       .sort((a, b) => rank[a.info.status] - rank[b.info.status] || b.info.pct - a.info.pct);
-  }, [periodicAll, vehicle]);
+  }, [periodicAll, vehicle, today]);
   const docs = useMemo(
     () =>
       datesAll
@@ -943,48 +948,6 @@ export default function Cars({
     : 0;
   const maintCost = vehicle ? logs.filter((l) => l.vehicleId === vehicle.id).reduce((s, l) => s + (l.cost ?? 0), 0) : 0;
 
-  // یک‌بار پس از به‌روزرسانی، خودروهایی که عکس نسل اشتباه یا عکس خامِ تغییررنگ‌نیافته داشتند با خط لولهٔ جدید اصلاح می‌شوند.
-  useEffect(() => {
-    if (!vehicles.length) return;
-    const FLAG = "zy-photo-pipeline-v2";
-    let cancelled = false;
-    try {
-      if (localStorage.getItem(FLAG)) return;
-      localStorage.setItem(FLAG, "1");
-    } catch {
-      return;
-    }
-    const targets = vehicles.filter((v) => {
-      if (v.photoProvider === "manual") return false;
-      if (!v.photoUrl) return true;
-      const oldScratchAi = v.photoProvider === "ai" && !String(v.photoQuery ?? "").startsWith("edit:");
-      const wrongGeneration = /Logan_III|Logan_202|Sandero_III|Megane.*E-Tech|Dena_Mountain/i.test(`${v.photoUrl} ${v.photoSource ?? ""}`);
-      const unstyledCommons = v.photoProvider === "commons";
-      return oldScratchAi || wrongGeneration || unstyledCommons;
-    });
-    if (!targets.length) return;
-    void (async () => {
-      for (const target of targets) {
-        if (cancelled) break;
-        try {
-          const photo = await trackGeneration(target.id, resolveAutomaticCarPhoto(target));
-          if (!cancelled) {
-            updateItem("vehicles", target.id, {
-              photoUrl: photo.url,
-              photoSource: photo.source,
-              photoQuery: photo.query,
-              photoProvider: photo.provider,
-            });
-          }
-        } catch {}
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vehicles.length]);
-
   const scopedLogs = logs.filter((l) => (vehicle ? l.vehicleId === vehicle.id || !l.vehicleId : !l.vehicleId));
   const vehicleItemsCount = vehicle
     ? periodic.filter((p) => p.vehicleId === vehicle.id).length + datesAll.filter((d) => d.vehicleId === vehicle.id).length + scopedLogs.length
@@ -1024,16 +987,9 @@ export default function Cars({
       )}
 
       {vehicles.length === 0 && (
-        <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#5457e0] via-[#4a4dd0] to-[#2d2f8f] p-6 text-white shadow-lg shadow-[#5457e0]/20">
-          <CarSilhouette color="#ffffff" className="mx-auto h-36 w-full max-w-md opacity-90" />
-          <div className="mt-3 text-center">
-            <div className="text-xl font-extrabold">گاراژت خالیه</div>
-            <p className="mx-auto mt-1 max-w-xs text-sm text-white/80">خودرویت را اضافه کن؛ سرویس‌ها و هزینه‌هایش را دنبال می‌کنیم و می‌توانی برایش عکس هم بسازی.</p>
-            <button onClick={() => setEdit(null)} className="mt-4 rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-[#2d2f8f] shadow-lg transition active:scale-95">
-              + افزودن اولین خودرو
-            </button>
-          </div>
-        </div>
+        <Empty icon="car" title="هنوز خودرویی ثبت نکرده‌ای"
+          hint="با ثبت خودرو می‌توانی زمان سرویس، کارکرد، هزینه‌ها و انقضای بیمه را پیگیری کنی."
+          action={<Btn onClick={() => setEdit(null)}><Icon name="plus" /> افزودن اولین خودرو</Btn>} />
       )}
 
       {vehicle && (
@@ -1044,8 +1000,8 @@ export default function Cars({
               return (
                 <button
                   key={v.id}
-                  onClick={() => setSel(v.id)}
                   aria-pressed={on}
+                  onClick={() => { setSel(v.id); setOdo(undefined); }}
                   className={`flex shrink-0 items-center gap-2 rounded-2xl border py-1.5 pl-3 pr-1.5 text-sm transition active:scale-95 ${on ? "border-brand bg-brand-soft font-semibold text-brand" : "border-line bg-surface"}`}
                 >
                   <span className="grid h-8 w-8 place-items-center overflow-hidden rounded-xl bg-surface2">
@@ -1066,24 +1022,23 @@ export default function Cars({
 
           <GarageHero key={vehicle.id} v={vehicle} alertCount={alerts} onEdit={() => setEdit(vehicle)} onPhoto={() => setPhotoOpen(true)} />
 
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-            <Card className="!p-3.5">
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span>ثبت کارکرد جدید</span>
-                <span className="text-base">🧭</span>
-              </div>
+          <div className="grid grid-cols-2 items-center gap-3 md:grid-cols-3">
+            <Card className="col-span-2 !p-3.5 md:col-span-1">
+              <div className="text-xs text-muted">ثبت کارکرد جدید</div>
               <form
+                key={vehicle.id}
                 className="mt-2 flex items-center gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (odo === undefined) return;
+                  if (odo === undefined) return toast("کارکرد جدید را وارد کن.");
+                  if (odo < vehicle.odometer && !window.confirm("این عدد از کارکرد فعلی کمتر است. کارکرد اصلاح شود؟")) return;
                   updateItem("vehicles", vehicle.id, { odometer: odo });
                   setOdo(undefined);
                   toast("کارکرد به‌روز شد");
                 }}
               >
                 <div className="min-w-0 flex-1">
-                  <NumInput value={odo} onChange={setOdo} placeholder="کیلومتر فعلی" />
+                  <NumInput value={odo} onChange={setOdo} placeholder="کیلومتر فعلی" label="کارکرد جدید به کیلومتر" required />
                 </div>
                 <Btn type="submit" s="sm">
                   ثبت
@@ -1133,7 +1088,7 @@ export default function Cars({
       {activeTab === "garage-service" && !vehicle && renderTemplateTab && renderTemplateTab("garage-service", undefined)}
 
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش خودرو" : "خودروی جدید"}>
-        {edit !== undefined && <VehicleForm key={edit?.id ?? "new"} initial={edit ?? undefined} onClose={() => setEdit(undefined)} onCreated={(id) => { setSel(id); setTab("garage-service"); }} />}
+        {edit !== undefined && <VehicleForm key={edit?.id ?? "new"} initial={edit ?? undefined} onClose={() => setEdit(undefined)} onCreated={(id) => { setSel(id); setOdo(undefined); setTab("garage-service"); }} />}
       </Modal>
       <Modal open={photoOpen} onClose={() => setPhotoOpen(false)} title="عکس خودرو">
         {photoOpen && vehicle && <PhotoManager vehicle={vehicle} onClose={() => setPhotoOpen(false)} />}

@@ -1,8 +1,9 @@
 "use client";
 import { useMemo, useState } from "react";
-import { useData, type ImportantDate } from "@/lib/store";
+import { repeatsYearly, useData, type ImportantDate } from "@/lib/store";
 import {
   JALALI_MONTHS,
+  anniversary,
   fa,
   formatJalali,
   isoToJalali,
@@ -11,54 +12,58 @@ import {
   todayISO,
   weekdayIndex,
 } from "@/lib/jalali";
-import { isLicenseTitle } from "@/lib/date-rules";
+import { useEditor } from "../editor-context";
+import { maintenanceCalendar } from "@/lib/alerts";
 import { Badge, Btn, Card, Icon, IconBtn, PageHeader, money } from "../ui";
 
 const HEAD = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"];
 
-type Marks = { t: number; d: number; b: number; h: number };
+type Marks = { t: number; d: number; b: number; h: number; money: number };
+const dateInYear = (d: ImportantDate, year: number) => repeatsYearly(d) ? anniversary(d.date, year) : d.date;
 
 export default function Calendar() {
+  const open = useEditor();
   const tasks = useData("tasks");
   const dates = useData("dates");
   const debts = useData("debts");
   const txns = useData("txns");
   const habits = useData("habits");
+  const vehicles = useData("vehicles");
+  const periodic = useData("periodic");
+  const homeItems = useData("homeItems");
   const today = todayISO();
+  const serviceDates = useMemo(() => maintenanceCalendar({ vehicles, periodic, homeItems }, today), [vehicles, periodic, homeItems, today]);
 
-  const [cursor, setCursor] = useState(() => {
-    const j = isoToJalali(today);
-    return { y: j.jy, m: j.jm };
-  });
-  const [sel, setSel] = useState(today);
+  const [picked, setPicked] = useState<string>();
+  const sel = picked ?? today;
+  const { jy, jm } = isoToJalali(sel);
+  const cursor = { y: jy, m: jm };
 
   const marks = useMemo(() => {
     const map = new Map<string, Marks>();
     const get = (iso: string) => {
       let v = map.get(iso);
       if (!v) {
-        v = { t: 0, d: 0, b: 0, h: 0 };
+        v = { t: 0, d: 0, b: 0, h: 0, money: 0 };
         map.set(iso, v);
       }
       return v;
     };
     tasks.forEach((t) => {
-      if (!t.done && t.due) get(t.due).t++;
+      if (t.due) get(t.due).t++;
     });
     dates.forEach((x) => {
-      let iso = x.date;
-      if (x.repeatYearly && !isLicenseTitle(x.title)) {
-        const j = isoToJalali(x.date);
-        iso = jalaliToISO(cursor.y, j.jm, Math.min(j.jd, jalaliMonthLength(cursor.y, j.jm)));
-      }
-      get(iso).d++;
+      const iso = dateInYear(x, cursor.y);
+      if (iso) get(iso).d++;
     });
+    txns.forEach(t => get(t.date).money++);
+    serviceDates.forEach(s => get(s.date).d++);
     debts.forEach((x) => {
       if (!x.settled && x.due) get(x.due).b++;
     });
     habits.forEach((h) => h.days.forEach((d) => get(d).h++));
     return map;
-  }, [tasks, dates, debts, habits, cursor.y]);
+  }, [tasks, dates, debts, habits, txns, serviceDates, cursor.y]);
 
   const shift = (n: number) => {
     let m = cursor.m + n;
@@ -71,15 +76,10 @@ export default function Calendar() {
       m = 12;
       y -= 1;
     }
-    setCursor({ y, m });
-    setSel(jalaliToISO(y, m, 1));
+    setPicked(jalaliToISO(y, m, 1));
   };
 
-  const goToday = () => {
-    const j = isoToJalali(today);
-    setCursor({ y: j.jy, m: j.jm });
-    setSel(today);
-  };
+  const goToday = () => setPicked(undefined);
 
   const first = jalaliToISO(cursor.y, cursor.m, 1);
   const lead = (weekdayIndex(first) + 1) % 7;
@@ -92,25 +92,20 @@ export default function Calendar() {
 
   // محتوای روز انتخاب‌شده
   const dayTasks = tasks.filter((t) => t.due === sel);
-  const dayDates = dates.filter((x) => {
-    if (x.repeatYearly && !isLicenseTitle(x.title)) {
-      const j = isoToJalali(x.date);
-      return jalaliToISO(cursor.y, j.jm, Math.min(j.jd, jalaliMonthLength(cursor.y, j.jm))) === sel;
-    }
-    return x.date === sel;
-  });
+  const dayDates = dates.filter(d => dateInYear(d, cursor.y) === sel);
+  const dayServices = serviceDates.filter(s => s.date === sel);
   const dayDebts = debts.filter((x) => !x.settled && x.due === sel);
   const dayTxns = txns.filter((x) => x.date === sel);
   const dayHabits = habits.filter((h) => h.days.includes(sel));
   const daySpend = dayTxns.filter((x) => x.type === "expense").reduce((s, x) => s + x.amount, 0);
-  const emptyDay = !dayTasks.length && !dayDates.length && !dayDebts.length && !dayTxns.length && !dayHabits.length;
+  const emptyDay = !marks.has(sel);
   const monthLabel = `${JALALI_MONTHS[cursor.m - 1]} ${fa(cursor.y)}`;
 
   return (
     <div>
       <PageHeader
         title="تقویم"
-        sub="کارها، سررسیدها، قرض‌ها و عادت‌ها روی یک تقویم شمسی"
+        sub="برنامه و سررسیدهای هر روز را ببین."
         action={
           <Btn v="soft" s="sm" onClick={goToday}>
             امروز
@@ -120,18 +115,19 @@ export default function Calendar() {
 
       <Card className="!p-3 md:!p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <IconBtn name="chevron" label="ماه قبل" onClick={() => shift(-1)} />
+          <IconBtn name="chevron" label="ماه قبل" className="rotate-180" onClick={() => shift(-1)} />
           <div className="text-center">
             <div className="font-extrabold md:text-lg">{monthLabel}</div>
             <div className="text-[11px] text-muted">{fa(len)} روز · هفته از شنبه</div>
           </div>
-          <IconBtn name="chevron" label="ماه بعد" className="rotate-180" onClick={() => shift(1)} />
+          <IconBtn name="chevron" label="ماه بعد" onClick={() => shift(1)} />
         </div>
 
         <div className="grid grid-cols-7 gap-1">
           {HEAD.map((h, i) => (
-            <div key={h} className={`pb-1 text-center text-[10.5px] font-bold ${i === 6 ? "text-red-500/80" : "text-muted"}`}>
-              {h}
+            <div key={h} className={`pb-1 text-center text-xs font-bold ${i === 6 ? "text-red-700 dark:text-red-300" : "text-muted"}`}>
+              <span className="hidden sm:inline">{h}</span>
+              <abbr title={h} className="no-underline sm:hidden">{h[0]}</abbr>
             </div>
           ))}
 
@@ -146,8 +142,9 @@ export default function Calendar() {
               <button
                 key={iso}
                 type="button"
-                onClick={() => setSel(iso)}
-                aria-label={formatJalali(iso, { weekday: true })}
+                onClick={() => setPicked(iso === today ? undefined : iso)}
+                aria-current={isToday ? "date" : undefined}
+                aria-label={formatJalali(iso, { weekday: true }) + (m ? `، ${fa(m.t + m.d + m.b + m.h + m.money)} مورد` : "")}
                 aria-pressed={isSel}
                 className={`flex h-11 flex-col items-center justify-center rounded-xl border text-[13px] transition sm:h-13 ${
                   isSel
@@ -157,11 +154,12 @@ export default function Calendar() {
                       : "border-transparent hover:bg-surface2"
                 }`}
               >
-                <span className={isFri && !isSel ? "text-red-500" : ""}>{fa(day)}</span>
-                <span className="mt-0.5 flex h-1.5 items-center gap-0.5">
+                <span className={isFri && !isSel ? "text-red-700 dark:text-red-300" : ""}>{fa(day)}</span>
+                <span className="mt-0.5 flex h-1.5 items-center gap-0.5 max-[390px]:[&>i]:size-1">
                   {m?.t ? <i className="h-1.5 w-1.5 rounded-full bg-brand" /> : null}
                   {m?.d ? <i className="h-1.5 w-1.5 rounded-full bg-amber-500" /> : null}
                   {m?.b ? <i className="h-1.5 w-1.5 rounded-full bg-red-500" /> : null}
+                  {m?.money ? <i className="size-1.5 rounded-full bg-sky-600" /> : null}
                   {m?.h ? <i className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> : null}
                 </span>
               </button>
@@ -174,18 +172,22 @@ export default function Calendar() {
           <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-amber-500" /> سررسید</span>
           <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-red-500" /> قرض/بدهی</span>
           <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> عادت انجام‌شده</span>
+          <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-sky-600" /> تراکنش</span>
         </div>
       </Card>
 
       <div className="mt-4">
-        <h2 className="mb-2 flex items-center gap-2 text-sm font-bold">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-bold" aria-live="polite">
           <Icon name="calendar" className="h-4 w-4 text-brand" />
           {formatJalali(sel, { weekday: true })}
         </h2>
+        <Btn s="sm" onClick={() => open({ type: "tasks", date: sel })}><Icon name="plus" className="size-4" /> افزودن کار</Btn>
+        </div>
 
         {emptyDay ? (
-          <div className="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">
-            روز خلوتی است 🌿 چیزی برای این روز ثبت نشده.
+          <div className="px-4 py-8 text-center text-sm text-muted">
+            برای این روز چیزی ثبت نکرده‌ای.
           </div>
         ) : (
           <div className="space-y-2">
@@ -194,7 +196,7 @@ export default function Calendar() {
                 <div className="mb-2 text-[11px] font-bold text-brand">کارها</div>
                 <div className="space-y-1.5">
                   {dayTasks.map((t) => (
-                    <a key={t.id} href="#/tasks" className="flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
+                    <button key={t.id} type="button" onClick={() => open({ type: "tasks", id: t.id })} className="w-full text-right flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
                       <span className={`h-2 w-2 shrink-0 rounded-full ${t.done ? "bg-emerald-500" : "bg-brand"}`} />
                       <span className={`min-w-0 flex-1 truncate ${t.done ? "text-muted line-through" : ""}`}>{t.title}</span>
                       {t.time && (
@@ -202,21 +204,26 @@ export default function Calendar() {
                           {fa(t.time)}
                         </span>
                       )}
-                    </a>
+                    </button>
                   ))}
                 </div>
               </Card>
             )}
 
-            {dayDates.length > 0 && (
+            {(dayDates.length > 0 || dayServices.length > 0) && (
               <Card className="!p-3">
-                <div className="mb-2 text-[11px] font-bold text-amber-500">سررسیدها</div>
+                <div className="mb-2 text-xs font-bold text-amber-700 dark:text-amber-300">سررسیدها</div>
                 <div className="space-y-1.5">
+                  {dayServices.map(event => (
+                    <button type="button" key={event.id} onClick={() => open(event.target)} className="flex w-full items-center gap-2 rounded-lg bg-surface2 px-3 py-3 text-right text-sm">
+                      <Icon name="repeat" className="size-4" /> {event.title}
+                    </button>
+                  ))}
                   {dayDates.map((x: ImportantDate) => (
-                    <a key={x.id} href="#/dates" className="flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
+                    <button key={x.id} type="button" onClick={() => open({ type: "dates", id: x.id })} className="w-full text-right flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
                       <span className="min-w-0 flex-1 truncate">{x.title}</span>
                       {x.amount ? <Badge tone="amber">{money(x.amount)} تومان</Badge> : null}
-                    </a>
+                    </button>
                   ))}
                 </div>
               </Card>
@@ -224,15 +231,15 @@ export default function Calendar() {
 
             {dayDebts.length > 0 && (
               <Card className="!p-3">
-                <div className="mb-2 text-[11px] font-bold text-red-500">قرض و بدهی</div>
+                <div className="mb-2 text-xs font-bold text-red-700 dark:text-red-300">قرض و بدهی</div>
                 <div className="space-y-1.5">
                   {dayDebts.map((x) => (
-                    <a key={x.id} href="#/money" className="flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
+                    <button key={x.id} type="button" onClick={() => open({ type: "debts", id: x.id })} className="w-full text-right flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
                       <span className="min-w-0 flex-1 truncate">
                         {x.direction === "owe" ? "پرداخت به" : "دریافت از"} {x.person}
                       </span>
                       <Badge tone="red">{money(x.amount)} تومان</Badge>
-                    </a>
+                    </button>
                   ))}
                 </div>
               </Card>
@@ -240,12 +247,12 @@ export default function Calendar() {
 
             {dayHabits.length > 0 && (
               <Card className="!p-3">
-                <div className="mb-2 text-[11px] font-bold text-emerald-500">عادت‌های انجام‌شده</div>
+                <div className="mb-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">عادت‌های انجام‌شده</div>
                 <div className="flex flex-wrap gap-1.5">
                   {dayHabits.map((h) => (
-                    <a key={h.id} href="#/habits" className="rounded-lg bg-surface2 px-2.5 py-1.5 text-sm">
+                    <button key={h.id} type="button" onClick={() => open({ type: "habits", id: h.id })} className="rounded-lg bg-surface2 px-2.5 py-1.5 text-sm">
                       {h.emoji} {h.title}
-                    </a>
+                    </button>
                   ))}
                 </div>
               </Card>
@@ -255,16 +262,16 @@ export default function Calendar() {
               <Card className="!p-3">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-[11px] font-bold text-muted">تراکنش‌های مالی</span>
-                  {daySpend > 0 && <span className="text-[11px] text-red-500">خروجی: {money(daySpend)} تومان</span>}
+                  {daySpend > 0 && <span className="text-xs text-red-700 dark:text-red-300">خروجی: {money(daySpend)} تومان</span>}
                 </div>
                 <div className="space-y-1.5">
                   {dayTxns.map((x) => (
-                    <a key={x.id} href="#/money" className="flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
+                    <button key={x.id} type="button" onClick={() => open({ type: "txns", id: x.id })} className="w-full text-right flex items-center gap-2 rounded-lg bg-surface2 px-3 py-2 text-sm">
                       <span className="min-w-0 flex-1 truncate">{x.note || x.category}</span>
-                      <span className={x.type === "expense" ? "text-red-500" : "text-emerald-600"}>
+                      <span className={x.type === "expense" ? "text-red-700 dark:text-red-300" : "text-emerald-700 dark:text-emerald-300"}>
                         {x.type === "expense" ? "−" : "+"} {money(x.amount)}
                       </span>
-                    </a>
+                    </button>
                   ))}
                 </div>
               </Card>

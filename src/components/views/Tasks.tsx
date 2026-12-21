@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { clearIntent, peekIntent } from "@/lib/nav";
-import { addItem, removeItem, toggleTask, updateItem, uid, useData, useStore, type Priority, type Repeat, type Task } from "@/lib/store";
+import { addItem, clearDoneTasks, removeItem, toggleTask, updateItem, uid, useData, useStore, type Priority, type Repeat, type Task } from "@/lib/store";
 import { diffDays, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
+import { searchKey } from "@/lib/validators";
 import { Badge, Btn, DateInput, Empty, Fab, Field, Form, Icon, IconBtn, Modal, PageHeader, PRIORITY, Segmented, Tabs, confirmDelete, inputCls, toast } from "../ui";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
 import {
@@ -29,16 +30,17 @@ export function TaskRow({ t, onEdit }: { t: Task; onEdit: (t: Task) => void }) {
   const overdue = !t.done && t.due && t.due < today;
   const subDone = t.subtasks.filter((s) => s.done).length;
   return (
-    <div className={`group rounded-2xl border border-line bg-surface p-3 ${t.done ? "opacity-60" : ""}`}>
+    <div className="group rounded-2xl border border-line bg-surface p-3.5">
       <div className="flex items-start gap-3">
         <button
-          aria-label="انجام شد"
+          aria-label={`${t.done ? "بازگرداندن" : "انجام"} ${t.title}`}
+          aria-pressed={t.done}
           onClick={() => {
             toggleTask(t.id);
-            if (!t.done) toast(t.repeat !== "none" ? "انجام شد؛ نوبت بعدی تنظیم شد ✅" : "آفرین! انجام شد ✅");
+            if (!t.done) toast(t.repeat !== "none" ? "انجام شد؛ نوبت بعدی تنظیم شد." : "انجام شد");
           }}
-          className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 transition ${
-            t.done ? "border-emerald-500 bg-emerald-500 text-white" : t.priority === 3 ? "border-red-400" : t.priority === 2 ? "border-amber-400" : "border-line"
+          className={`check-target mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 transition ${
+            t.done ? "border-emerald-500 bg-emerald-500 text-white" : t.priority === 3 ? "border-red-400" : t.priority === 2 ? "border-amber-500" : "border-muted"
           }`}
         >
           {t.done && <Icon name="check" className="h-3.5 w-3.5" />}
@@ -56,17 +58,17 @@ export function TaskRow({ t, onEdit }: { t: Task; onEdit: (t: Task) => void }) {
             }
           }}
         >
-          <div className={`text-sm font-medium ${t.done ? "line-through" : ""}`}>{t.title}</div>
+          <div className={`line-clamp-3 text-sm font-semibold ${t.done ? "line-through" : ""}`}>{t.title}</div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {t.due && (
               <Badge tone={overdue ? "red" : t.due === today ? "brand" : "gray"}>
-                📅 {relativeDays(t.due, today)} · {formatJalali(t.due, { short: true })}
+                {relativeDays(t.due, today)} · {formatJalali(t.due, { short: true })}
                 {t.time && ` ${fa(t.time)}`}
               </Badge>
             )}
             {t.priority > 1 && <Badge tone={PRIORITY[t.priority].tone}>{PRIORITY[t.priority].label}</Badge>}
             <Badge>{t.category}</Badge>
-            {t.repeat !== "none" && <Badge tone="blue">🔁 {REPEATS.find((r) => r.v === t.repeat)?.label}</Badge>}
+            {t.repeat !== "none" && <Badge tone="blue">{REPEATS.find((r) => r.v === t.repeat)?.label}</Badge>}
             {t.subtasks.length > 0 && (
               <Badge tone="gray">
                 ☑ {fa(subDone)}/{fa(t.subtasks.length)}
@@ -74,20 +76,20 @@ export function TaskRow({ t, onEdit }: { t: Task; onEdit: (t: Task) => void }) {
             )}
           </div>
           {t.notes && <p className="mt-1.5 line-clamp-2 text-xs text-muted">{t.notes}</p>}
-          <DetailsSummary title={t.title} details={t.details} max={3} />
+          <DetailsSummary title={t.templateTitle ?? t.title} details={t.details} max={3} />
         </div>
       </div>
       {t.subtasks.length > 0 && !t.done && (
         <div className="mr-9 mt-2 space-y-1">
           {t.subtasks.map((s) => (
-            <label key={s.id} className="flex cursor-pointer items-center gap-2 text-xs">
+            <label key={s.id} className="flex min-h-9 cursor-pointer items-center gap-2 text-[13px]">
               <input
                 type="checkbox"
                 className="h-4 w-4 accent-[var(--brand)]"
                 checked={s.done}
                 onChange={() => updateItem("tasks", t.id, { subtasks: t.subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)) })}
               />
-              <span className={s.done ? "text-muted line-through" : ""}>{s.t}</span>
+              <span className={`line-clamp-2 ${s.done ? "text-muted line-through" : ""}`}>{s.t}</span>
             </label>
           ))}
         </div>
@@ -100,10 +102,12 @@ function TaskForm({
   initial,
   onClose,
   defaults,
+  onSaved,
 }: {
   initial?: Task;
   onClose: () => void;
   defaults?: Partial<Omit<Task, "id" | "createdAt">>;
+  onSaved?: (task: Pick<Task, "due" | "done">) => void;
 }) {
   const categories = useStore((s) => s.settings.taskCategories);
   const schemaKey = initial?.templateTitle ?? initial?.title ?? defaults?.title;
@@ -129,19 +133,23 @@ function TaskForm({
     setSub("");
   };
   const save = () => {
-    if (!f.title.trim()) return;
-    const detailsError = validateTemplateDetails(f.title, details);
+    if (!f.title.trim()) return toast("عنوان کار را وارد کن.");
+    if (!f.due && (f.repeat !== "none" || f.time)) return toast("برای تکرار یا ساعت، تاریخ انجام را مشخص کن.");
+    const detailsError = validateTemplateDetails(resolvedSchemaTitle ?? f.title, details, { due: f.due });
     if (detailsError) return toast(detailsError);
     const data = {
       ...f,
       title: f.title.trim(),
+      repeatDay: initial && initial.due === f.due && initial.repeat === f.repeat ? initial.repeatDay : undefined,
+      subtasks: sub.trim() ? [...f.subtasks, { id: uid(), t: sub.trim(), done: false }] : f.subtasks,
       templateTitle: meta.matched ? resolvedSchemaTitle ?? f.title.trim() : undefined,
-      time: meta.showTime || !meta.matched ? f.time || undefined : undefined,
+      time: meta.showTime || !meta.matched ? f.time || undefined : initial?.time,
       details: cleanDetails(details, preservedUnknown),
     };
     if (initial) updateItem("tasks", initial.id, data);
     else addItem("tasks", data);
     toast(initial ? "ذخیره شد" : "کار جدید اضافه شد");
+    onSaved?.(data);
     onClose();
   };
   const extraBtn = initial && (
@@ -180,7 +188,7 @@ function TaskForm({
               }
             }}
           />
-          <Btn v="soft" onClick={addSub}>
+          <Btn v="soft" aria-label="افزودن زیرکار" disabled={!sub.trim()} onClick={addSub}>
             <Icon name="plus" className="h-4 w-4" />
           </Btn>
         </div>
@@ -196,7 +204,7 @@ function TaskForm({
       </Field>
     );
     const coreTimeNode = meta.showTime ? (
-      <Field label="ساعت (اختیاری)">
+      <Field label={meta.fields.find(field => field.bind === "coreTime")?.label ?? "ساعت (اختیاری)"}>
         <input type="time" dir="ltr" className={inputCls} value={f.time ?? ""} onChange={(e) => set("time", e.target.value)} />
       </Field>
     ) : undefined;
@@ -251,7 +259,7 @@ function TaskForm({
     return (
       <Form onSubmit={save} extra={extraBtn}>
         <Field label="عنوان">
-          <input autoFocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
+          <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
         </Field>
         <UnifiedTemplateFields
           fields={meta.fields}
@@ -269,7 +277,7 @@ function TaskForm({
   return (
     <Form onSubmit={save} extra={extraBtn}>
       <Field label="عنوان">
-        <input autoFocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: پرداخت قبض برق" required />
+        <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="مثلاً: پرداخت قبض برق" required />
       </Field>
       <Field label="توضیحات">
         <textarea className={inputCls} rows={2} value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
@@ -320,7 +328,7 @@ export default function Tasks() {
   // هنگام ورود خوانده می‌شود. خواندن بدون اثر جانبی است و پاک‌کردنش در effect انجام می‌شود، پس setState داخل effect نداریم.
   const [intent] = useState(() => peekIntent("/tasks"));
   const [edit, setEdit] = useState<Task | null | undefined>(() => (intent?.editTask ? tasks.find((x) => x.id === intent.editTask) : undefined));
-  const [tab, setTab] = useState<TabKey>(() => (edit ? (edit.done ? "done" : "all") : intent?.tab === "done" ? "done" : "today"));
+  const [tab, setTab] = useState<TabKey>(() => edit?.done || intent?.tab === "done" ? "done" : intent?.tab === "today" ? "today" : "all");
   useEffect(() => {
     clearIntent();
   }, []);
@@ -331,7 +339,7 @@ export default function Tasks() {
 
   const counts = useMemo(
     () => ({
-      today: tasks.filter((t) => !t.done && (!t.due || t.due <= today) && !!t.due).length,
+      today: tasks.filter((t) => !t.done && t.due && t.due <= today).length,
       upcoming: tasks.filter((t) => !t.done && t.due && t.due > today).length,
       all: tasks.filter((t) => !t.done).length,
       done: tasks.filter((t) => t.done).length,
@@ -348,8 +356,8 @@ export default function Tasks() {
       return true;
     });
     if (cat) l = l.filter((t) => t.category === cat);
-    const needle = q.trim().toLowerCase();
-    if (needle) l = l.filter((t) => `${t.title} ${t.notes ?? ""} ${detailsSearchText(t.details)}`.toLowerCase().includes(needle));
+    const needle = searchKey(q);
+    if (needle) l = l.filter(t => searchKey([t.title, t.notes, t.category, detailsSearchText(t.details), ...t.subtasks.map(s => s.t)].join(" ")).includes(needle));
     return l.sort((a, b) => {
       if (tab === "done") return (b.doneAt ?? "").localeCompare(a.doneAt ?? "");
       const da = a.due ? diffDays(a.due, today) : 9999;
@@ -358,19 +366,22 @@ export default function Tasks() {
     });
   }, [tasks, tab, cat, q, today]);
 
-  const doneCount = tasks.filter((t) => t.done).length;
+  const doneCount = counts.done;
+  const filtered = !!(q.trim() || cat);
+  const clearFilters = () => { setQ(""); setCat(""); };
 
   return (
     <div>
-      <PageHeader title="کارها" sub={`${fa(counts.all)} کار باز · ${fa(doneCount)} انجام‌شده`} action={doneCount > 0 && tab === "done" ? <Btn v="danger" s="sm" onClick={() => confirmDelete("همه کارهای انجام‌شده پاک شوند؟") && tasks.filter((t) => t.done).forEach((t) => removeItem("tasks", t.id))}>پاک‌سازی</Btn> : undefined} />
+      <PageHeader title="همهٔ کارها" sub={`${fa(counts.all)} کار باز · ${fa(doneCount)} انجام‌شده`}
+        action={doneCount > 0 && tab === "done" && !filtered ? <Btn v="danger" s="sm" onClick={() => confirmDelete(`همهٔ ${fa(doneCount)} کار انجام‌شده پاک شوند؟`) && clearDoneTasks()}>پاک‌سازی</Btn> : undefined} />
       <Tabs
         value={tab}
         onChange={setTab}
         options={[
+          { v: "all", label: "همهٔ کارهای باز", count: counts.all },
           { v: "today", label: "امروز و عقب‌افتاده", count: counts.today },
           { v: "upcoming", label: "پیش رو", count: counts.upcoming },
-          { v: "all", label: "همه", count: counts.all },
-          { v: "done", label: "انجام‌شده" },
+          { v: "done", label: "انجام‌شده", count: counts.done },
         ]}
       />
       <div className="mb-3 flex gap-2">
@@ -378,7 +389,7 @@ export default function Tasks() {
           <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <input aria-label="جستجو در کارها" className={`${inputCls} !pr-9`} placeholder="جستجو در کارها…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <select className={`${inputCls} !w-32`} value={cat} onChange={(e) => setCat(e.target.value)}>
+        <select aria-label="دسته‌بندی کارها" className={`${inputCls} !w-32`} value={cat} onChange={(e) => setCat(e.target.value)}>
           <option value="">همه دسته‌ها</option>
           {categories.map((c) => (
             <option key={c}>{c}</option>
@@ -391,16 +402,23 @@ export default function Tasks() {
         ))}
         {list.length === 0 && (
           <Empty
-            emoji={tab === "done" ? "📭" : "🎉"}
-            title={tab === "done" ? "هنوز کاری انجام نشده" : tab === "today" ? "برای امروز کاری نداری!" : "موردی پیدا نشد"}
-            hint="با دکمه + یک کار جدید اضافه کن."
-            action={<Btn onClick={() => setEdit(null)}>کار جدید</Btn>}
+            icon={filtered ? "search" : "tasks"}
+            title={filtered ? "کاری با این مشخصات پیدا نشد" : tab === "done" ? "هنوز کاری انجام نشده" : tab === "today" ? "برای امروز کاری نداری" : tab === "upcoming" ? "کاری برای روزهای آینده نداری" : "هنوز کار بازی نداری"}
+            hint={filtered ? "عبارت جستجو یا دسته‌بندی را تغییر بده." : "برای ثبت کار، نوشتن عنوان کافی است. تاریخ و اولویت را هم می‌توانی بعداً تغییر بدهی."}
+            action={filtered ? <Btn v="soft" onClick={clearFilters}>پاک کردن فیلترها</Btn> : <Btn onClick={() => setEdit(null)}><Icon name="plus" /> کار جدید</Btn>}
           />
         )}
       </div>
       <Fab onClick={() => setEdit(null)} label="کار جدید" />
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش کار" : "کار جدید"}>
-        {edit !== undefined && <TaskForm key={edit?.id ?? "new"} initial={edit ?? undefined} onClose={() => setEdit(undefined)} />}
+        {edit !== undefined && <TaskForm key={edit?.id ?? "new"} initial={edit ?? undefined}
+          defaults={tab === "today" ? { due: today } : undefined}
+          onSaved={task => {
+            clearFilters();
+            if (task.done) setTab("done");
+            else if (!task.due || tab === "done") setTab("all");
+            else if (tab !== "all") setTab(task.due > today ? "upcoming" : "today");
+          }} onClose={() => setEdit(undefined)} />}
       </Modal>
     </div>
   );

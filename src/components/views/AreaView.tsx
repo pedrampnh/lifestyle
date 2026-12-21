@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   addItem,
-  buyItem,
   dateDaysLeft,
   getState,
   removeItem,
@@ -35,7 +34,7 @@ import {
 } from "@/lib/areas";
 import { addDays, fa, formatJalali, todayISO } from "@/lib/jalali";
 import { isLicenseTitle, licenseValidityYears, LEGACY_LICENSE_VALIDITY_YEARS, NEW_LICENSE_VALIDITY_YEARS } from "@/lib/date-rules";
-import { clearIntent, peekIntent } from "@/lib/nav";
+import { clearIntent, goBack, peekIntent } from "@/lib/nav";
 import { Btn, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PhotoField, Segmented, Tabs, confirmDelete, inputCls, toast, toman } from "../ui";
 import Cars, { LogForm } from "./Cars";
 import { DateForm } from "./Dates";
@@ -46,7 +45,9 @@ import TemplatePicker from "./TemplatePicker";
 import { PersonalDocumentForm, PersonalDocumentsSection, type PersonalDocumentFormState } from "./PersonalDocuments";
 import { DetailsSummary, ItemDetailsSheet, UnifiedTemplateFields, type DetailExtraRow, type GroupExtra } from "../ItemFields";
 import { G_DATES, G_EXTRA, G_MAIN, G_MONEY, cleanDetails, getTemplateMeta, validateTemplateDetails } from "@/lib/item-fields";
-import { TaskForm } from "./Tasks";
+import { useEditor } from "../editor-context";
+import { assetUrl } from "@/lib/pwa";
+import { monthlySpend } from "@/lib/overview";
 
 const dayDiff = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const dayLabel = (n: number) => (n === 0 ? "امروز" : n < 0 ? `${fa(-n)} روز پیش` : `${fa(n)} روز دیگر`);
@@ -63,11 +64,11 @@ function MoveSelect({ value, onMove }: { value: AreaId; onMove: (to: AreaId) => 
       aria-label="انتقال به بخش دیگر"
       value={value}
       onChange={(e) => onMove(e.target.value as AreaId)}
-      className="max-w-[8.5rem] shrink-0 truncate rounded-lg border border-line bg-surface2/60 px-2 py-1 text-[11px] text-muted"
+      className="min-h-9 max-w-[8.5rem] truncate rounded-lg border border-line bg-surface px-2 py-1 text-xs text-muted"
     >
       {AREAS.map((a) => (
         <option key={a.id} value={a.id}>
-          {a.emoji} {a.label}
+          {a.label}
         </option>
       ))}
     </select>
@@ -76,7 +77,7 @@ function MoveSelect({ value, onMove }: { value: AreaId; onMove: (to: AreaId) => 
 
 function Section({ title, count, children, hint, action }: { title: string; count?: number; children: ReactNode; hint?: string; action?: ReactNode }) {
   return (
-    <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
+    <section className="area-section">
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-baseline gap-2">
           <h2 className="font-extrabold">{title}</h2>
@@ -90,14 +91,10 @@ function Section({ title, count, children, hint, action }: { title: string; coun
   );
 }
 
-function Empty2({ children }: { children: ReactNode }) {
-  return <p className="rounded-2xl bg-surface2 px-3 py-3 text-center text-xs text-muted">{children}</p>;
-}
-
 /* نوار اکشن یکپارچهٔ همهٔ بخش‌ها و تب‌ها (عیناً مثل گاراژ) */
 function UnifiedActionBar({
   onAddNew,
-  addLabel = "افزودن",
+  addLabel = "افزودن مورد",
   hint,
 }: {
   onAddNew: () => void;
@@ -109,7 +106,7 @@ function UnifiedActionBar({
       <Btn onClick={onAddNew}>
         <Icon name="plus" className="h-4 w-4" /> {addLabel}
       </Btn>
-      {hint && <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">{hint}</span>}
+      {hint && <span className="min-w-32 flex-1 text-[13px] leading-6 text-muted">{hint}</span>}
     </div>
   );
 }
@@ -137,6 +134,9 @@ function QuickAddForm({
   const [shopKind, setShopKind] = useState<"need" | "wish">("need");
   const [body, setBody] = useState("");
   const [amount, setAmount] = useState<number | undefined>();
+  const [price, setPrice] = useState<number>();
+  const [store, setStore] = useState("");
+  const [time, setTime] = useState("");
   const [photo, setPhoto] = useState<string | undefined>();
   const [validityYears, setValidityYears] = useState<number>(NEW_LICENSE_VALIDITY_YEARS);
   const [details, setDetails] = useState<Record<string, string>>({});
@@ -169,15 +169,18 @@ function QuickAddForm({
       submitLabel="افزودن"
       onSubmit={() => {
         const clean = title.trim();
-        if (!clean && kind !== "note") return;
+        if (!clean && (kind !== "note" || !body.trim())) return toast("عنوان یا متن مورد را بنویس.");
+        if (kind === "periodic" && !intervalDays) return toast("فاصلهٔ زمانی باید بیشتر از صفر باشد.");
+        if (kind === "task" && (repeat !== "none" || time) && !due) return toast("برای تکرار یا ساعت، مهلت را مشخص کن.");
         const now = new Date().toISOString();
         const tag = areaTab && areaTab !== "all" ? areaTab : undefined;
         let id = "";
-        const detailsError = validateTemplateDetails(clean, details, { amount, date: due ?? todayISO(), due });
+        const detailsError = validateTemplateDetails(clean, details, { amount, price, date: due ?? todayISO(), due });
         if (detailsError) return toast(detailsError);
+        const common = { areaTab: tag, templateTitle: getTemplateMeta(clean).matched ? clean : undefined, details: cleanDetails(details) };
         switch (kind) {
           case "task":
-            id = addItem("tasks", { title: clean, priority, category: area.taskCategory, done: false, repeat, due, subtasks: [], areaTab: tag });
+            id = addItem("tasks", { ...common, title: clean, priority, category: area.taskCategory, done: false, repeat, due, time: time || undefined, subtasks: [] });
             break;
           case "date":
             id = addItem("dates", {
@@ -188,28 +191,24 @@ function QuickAddForm({
               validityYears: license ? licenseValidityYears(validityYears) : undefined,
               amount: getTemplateMeta(clean, defaultDateCat()).showAmount ? amount : undefined,
               photo,
-              areaTab: tag,
+              ...common,
             });
             break;
           case "periodic":
-            id = addItem("periodic", { title: clean, emoji: emoji || "🔁", intervalDays: intervalDays || 30, lastDate: todayISO(), areaTab: tag });
+            id = addItem("periodic", { ...common, title: clean, emoji, intervalDays, lastDate: todayISO() });
             break;
           case "habit":
-            id = addItem("habits", { title: clean, emoji: emoji || "✅", days: [], areaTab: tag });
+            id = addItem("habits", { ...common, title: clean, emoji, days: [] });
             break;
           case "shop":
-            id = addItem("shop", { title: clean, qty: 1, priority, kind: shopKind, bought: false, areaTab: tag });
+            id = addItem("shop", { ...common, title: clean, qty: 1, price, store: store.trim() || undefined, priority, kind: shopKind, bought: false });
             break;
           case "note":
-            id = addItem("notes", { title: clean || "یادداشت جدید", body, color: "default", pinned: false, updatedAt: now, areaTab: tag });
+            id = addItem("notes", { ...common, title: clean || "یادداشت جدید", body, color: "default", pinned: false, updatedAt: now });
             break;
         }
-        if (id) {
-          const cd = cleanDetails(details);
-          if (cd) (updateItem as (k: string, id: string, patch: unknown) => void)((QUICK_COLLECTION as Record<string, string>)[kind] ?? "tasks", id, { details: cd });
-        }
         if (id) setSettings({ areaOverrides: { ...getState().settings.areaOverrides, [id]: area.id } });
-        toast(`به «${area.label}» اضافه شد ✅`);
+        toast(`به «${area.label}» اضافه شد.`);
         onClose();
       }}
     >
@@ -219,8 +218,9 @@ function QuickAddForm({
             <button
               key={k.v}
               type="button"
+              aria-pressed={kind === k.v}
               onClick={() => setKind(k.v)}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition ${kind === k.v ? "border-brand bg-brand-soft text-brand" : "border-line text-muted"}`}
+              className={`min-h-9 rounded-lg border px-3 py-1 text-[13px] font-medium transition ${kind === k.v ? "border-brand bg-brand-soft text-brand" : "border-line text-muted"}`}
             >
               {k.label}
             </button>
@@ -235,7 +235,7 @@ function QuickAddForm({
           </Field>
         )}
         <Field label="عنوان">
-          <input autoFocus required={kind !== "note"} className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان مورد جدید…" />
+          <input data-autofocus required={kind !== "note"} className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان مورد جدید…" />
         </Field>
       </div>
 
@@ -244,7 +244,7 @@ function QuickAddForm({
         if (meta.matched) {
           const coreDateNode = (
             <Field label={meta.coreDateLabel} hint={meta.coreDateHint}>
-              <DateInput value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
+              <DateInput yearRange={defaultDateCat() === "birthday" ? "birth" : "default"} value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
             </Field>
           );
           const coreDueNode = (
@@ -253,8 +253,12 @@ function QuickAddForm({
             </Field>
           );
           const extras: GroupExtra[] = [];
+          const coreTime = <Field label="ساعت (اختیاری)"><input className={inputCls} type="time" dir="ltr" value={time} onChange={e => setTime(e.target.value)} /></Field>;
+          const corePrice = <Field label={meta.fields.find(x => x.bind === "corePrice")?.label ?? "قیمت تقریبی"}><NumInput value={price} onChange={setPrice} suffix="تومان" /></Field>;
+          const coreStore = <Field label="محل خرید"><input className={inputCls} value={store} onChange={e => setStore(e.target.value)} /></Field>;
           if (kind === "task") {
             if (!meta.fields.some((x) => x.bind === "coreDue")) extras.push({ key: "core:coreDue", group: G_DATES, full: true, node: coreDueNode });
+            if (meta.showTime) extras.push({ key: "core:coreTime", group: G_DATES, node: coreTime });
             extras.push({
               key: "core:priority",
               group: G_DATES,
@@ -330,6 +334,7 @@ function QuickAddForm({
               ),
             });
           } else if (kind === "shop") {
+            extras.push({ key: "core:corePrice", group: G_MONEY, node: corePrice });
             extras.push({
               key: "core:need",
               group: G_MAIN,
@@ -357,7 +362,7 @@ function QuickAddForm({
               fields={meta.fields}
               values={details}
               onChange={(dk, dv) => setDetails((d) => ({ ...d, [dk]: dv }))}
-              coreSlots={{ coreDate: coreDateNode, coreDue: coreDueNode }}
+              coreSlots={{ coreDate: coreDateNode, coreDue: coreDueNode, coreTime, corePrice, coreStore }}
               extras={extras}
             />
           );
@@ -389,7 +394,7 @@ function QuickAddForm({
             {kind === "date" && (
               <>
                 <Field label="تاریخ مناسبت / سررسید">
-                  <DateInput value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
+                  <DateInput yearRange={defaultDateCat() === "birthday" ? "birth" : "default"} value={due ?? todayISO()} onChange={(d) => setDue(d ?? todayISO())} />
                 </Field>
                 {license ? (
                   <Field label="اعتبار گواهینامه" hint="جدید: ۵ سال · قدیمی: ۱۰ سال">
@@ -415,6 +420,9 @@ function QuickAddForm({
             )}
 
             {kind === "shop" && (
+              <Field label="قیمت تقریبی"><NumInput value={price} onChange={setPrice} suffix="تومان" /></Field>
+            )}
+            {kind === "shop" && (
               <Field label="نوع">
                 <Segmented value={shopKind} onChange={setShopKind} options={[{ v: "need", label: "ضروری" }, { v: "wish", label: "آرزو" }]} />
               </Field>
@@ -432,8 +440,6 @@ function QuickAddForm({
   );
 }
 
-/* نگاشت نوع مورد فرم سریع به کالکشن ذخیرهٔ جزئیات اختصاصی */
-const QUICK_COLLECTION = { task: "tasks", date: "dates", periodic: "periodic", habit: "habits", shop: "shop", note: "notes" } as const;
 
 /* نوع پیش‌فرض برای دکمهٔ «+ مورد جدید» روی هر تب الگو */
 function defaultKindOfTemplate(tpl?: AreaTemplate): AreaTemplateItem["type"] {
@@ -444,6 +450,7 @@ function defaultKindOfTemplate(tpl?: AreaTemplate): AreaTemplateItem["type"] {
 }
 
 export default function AreaView({ areaId }: { areaId: AreaId }) {
+  const openEditor = useEditor();
   const area = findArea(areaId) ?? AREAS[0];
   const data = useStore((s) => s);
   const overrides = data.settings.areaOverrides;
@@ -454,12 +461,6 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   /* ثبت دستیِ موارد وابسته به خودرو (سرویس، سند، تعمیر) با همان فرم‌های اختصاصی */
   const [garageForm, setGarageForm] = useState<{ kind: "log" | "periodic" | "date"; vehicleId: string; mode?: "repair" | "other" } | null>(null);
   const [documentForm, setDocumentForm] = useState<PersonalDocumentFormState | null>(null);
-  const [editEntity, setEditEntity] = useState<
-    | { kind: "task"; item: Task }
-    | { kind: "date"; item: ImportantDate }
-    | { kind: "periodic"; item: Periodic }
-    | null
-  >(null);
   const [inspectEntity, setInspectEntity] = useState<
     | { kind: "task"; item: Task }
     | { kind: "date"; item: ImportantDate }
@@ -483,6 +484,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
 
   /* «ثبت دستی مورد» داخل پنجرهٔ افزودن: برای گاراژ فرم اختصاصی همان تب باز می‌شود */
   const openManual = (templateId: string, vehicleId?: string) => {
+    if (area.id !== "garage" && activeTab !== "all") setActiveTab(templateId);
     const tpl = area.templates.find((t) => t.id === templateId);
     setPicker(null);
     if (templateId === "personal-documents") {
@@ -517,7 +519,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
     areaOfItem(c, item, overrides) === area.id;
 
   const tasks = data.tasks.filter((t) => of("tasks", t));
-  const openTasks = tasks.filter((t) => !t.done).sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.priority - b.priority);
+  const openTasks = tasks.filter((t) => !t.done).sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.priority - a.priority);
   const doneCount = tasks.length - openTasks.length;
   // یادآورهای متصل به سند شخصی داخل کارت همان سند نمایش داده می‌شوند، نه به‌عنوان تاریخ عمومی.
   const dates = data.dates.filter((d) => of("dates", d) && !d.documentId).sort((a, b) => dateDaysLeft(a).days - dateDaysLeft(b).days);
@@ -531,8 +533,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const bankCards = area.id === "finance" ? data.bankCards : [];
   const personalDocuments = area.id === "personal" ? data.personalDocuments.filter((document) => document.areaTab === "personal-documents") : [];
 
-  const monthPrefix = today.slice(0, 7);
-  const monthSpend = txns.filter((t) => t.type === "expense" && t.date.slice(0, 7) === monthPrefix).reduce((sum, t) => sum + t.amount, 0);
+  const monthSpend = monthlySpend(txns, today);
   const upcoming = [...dates, ...documentReminders].filter((d) => {
     const n = dateDaysLeft(d).days;
     return n >= 0 && n <= 30;
@@ -650,7 +651,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
     return (
       <div className="space-y-4">
         {(!compactSections || tList.length > 0) && (
-          <Section title="کارها" count={tList.length}>
+          <Section title="کارها" count={tList.length || undefined}>
             {!compactSections && (
               <form
                 className="flex gap-2"
@@ -659,20 +660,20 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                   addTask(activeTab);
                 }}
               >
-                <input className={inputCls} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="کار تازه برای این بخش…" />
-                <Btn type="submit" disabled={!draft.trim()}>
+                <input aria-label="کار تازه برای این بخش" className={inputCls} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="کار تازه برای این بخش…" />
+                <Btn type="submit" aria-label="ثبت کار" disabled={!draft.trim()}>
                   <Icon name="plus" className="h-4 w-4" />
                 </Btn>
               </form>
             )}
-            {tList.length === 0 && <Empty2>کار بازی ثبت نشده است.</Empty2>}
+            {tList.length === 0 && doneCount === 0 && <p className="mt-3 text-[13px] leading-6 text-muted">عنوان کار را بنویس و دکمهٔ افزودن را بزن. بعد می‌توانی برای آن مهلت و اولویت تعیین کنی.</p>}
             {tList.map((t) => (
-              <div key={t.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+              <div key={t.id} className="area-row">
                 <button
                   type="button"
-                  aria-label="انجام شد"
+                  aria-label={`انجام ${t.title}`}
                   onClick={() => toggleTask(t.id)}
-                  className="grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-brand text-transparent transition hover:bg-brand-soft"
+                  className="check-target grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-brand text-transparent transition hover:bg-brand-soft"
                 >
                   ✓
                 </button>
@@ -695,9 +696,9 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                   </div>
                   <DetailsSummary title={t.templateTitle ?? t.title} details={t.details} max={2} />
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-1">
+                <div className="row-actions">
                   <MoveSelect value={area.id} onMove={(to) => moveItem(t.id, to)} />
-                <IconBtn name="edit" label={`ویرایش ${t.title}`} onClick={() => setEditEntity({ kind: "task", item: t })} />
+                <IconBtn name="edit" label={`ویرایش ${t.title}`} onClick={() => openEditor({ type: "tasks", id: t.id })} />
                 <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این کار حذف شود؟") && removeItem("tasks", t.id)} />
                 </div>
               </div>
@@ -706,17 +707,16 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
           </Section>
         )}
 
-        {(!compactSections || dList.length > 0) && (
+        {dList.length > 0 && (
           <Section title="یادآورها و تاریخ‌ها" count={dList.length}>
-            {dList.length === 0 && <Empty2>تاریخی ثبت نشده است.</Empty2>}
             {dList.map((d) => {
-              const n = dateDaysLeft(d).days;
-              const license = isLicenseTitle(d.title);
+              const { days: n, date } = dateDaysLeft(d, today);
+              const license = isLicenseTitle(d.templateTitle ?? d.title);
               const yearly = d.repeatYearly && !license;
               const validity = licenseValidityYears(d.validityYears, LEGACY_LICENSE_VALIDITY_YEARS);
               return (
-                <div key={d.id} className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-line px-3 py-2.5">
-                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{d.cardId ? "💳" : "📅"}</div>
+                <div key={d.id} className="area-row">
+                  <Icon name={d.cardId ? "card" : "calendar"} className="size-[22px] text-brand" />
                   <div
                     role="button"
                     tabIndex={0}
@@ -727,20 +727,20 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                         setInspectEntity({ kind: "date", item: d });
                       }
                     }}
-                    className="min-w-[10rem] flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                    className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
                   >
                     <div className="truncate text-sm font-semibold">{d.title}</div>
                     <div className="text-[11px] text-muted">
-                      {formatJalali(d.date)} • <span className={n <= 14 ? "font-semibold text-red-500" : ""}>{dayLabel(n)}</span>
+                      {formatJalali(date)} • <span className={n <= 14 ? "font-semibold text-red-700 dark:text-red-300" : ""}>{dayLabel(n)}</span>
                       {yearly ? " • سالانه" : license ? ` • اعتبار ${fa(validity)} ساله` : ""}
                       {d.cardId ? " • خودکار" : ""}
                     </div>
                     <DetailsSummary title={d.templateTitle ?? d.title} details={d.details} max={2} />
                   </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <MoveSelect value={area.id} onMove={(to) => moveItem(d.id, to)} />
-                    <IconBtn name="edit" label={`ویرایش ${d.title}`} onClick={() => setEditEntity({ kind: "date", item: d })} />
-                    <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("dates", d.id)} />
+                  <div className="row-actions">
+                    {!d.cardId && <MoveSelect value={area.id} onMove={(to) => moveItem(d.id, to)} />}
+                    <IconBtn name="edit" label={`ویرایش ${d.title}`} onClick={() => openEditor({ type: "dates", id: d.id })} />
+                    {!d.cardId && <IconBtn name="trash" label={`حذف ${d.title}`} danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("dates", d.id)} />}
                   </div>
                 </div>
               );
@@ -748,14 +748,13 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
           </Section>
         )}
 
-        {(!compactSections || pList.length > 0) && (
+        {pList.length > 0 && (
           <Section title="سرویس‌ها و یادآورهای دوره‌ای" count={pList.length} hint="بعد از انجام هر مورد، دکمهٔ ثبت را بزن تا زمان بعدی محاسبه شود.">
-            {pList.length === 0 && <Empty2>مورد دوره‌ای ثبت نشده است.</Empty2>}
             {pList.map((p) => {
               const next = p.lastDate && p.intervalDays ? addDays(p.lastDate, p.intervalDays) : null;
               const left = next ? dayDiff(today, next) : null;
               return (
-                <div key={p.id} className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-line px-3 py-2.5">
+                <div key={p.id} className="area-row">
                   <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg">{p.emoji ?? "🔁"}</div>
                   <div
                     role="button"
@@ -767,15 +766,15 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                         setInspectEntity({ kind: "periodic", item: p });
                       }
                     }}
-                    className="min-w-[10rem] flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                    className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
                   >
                     <div className="truncate text-sm font-semibold">{p.title}</div>
-                    <div className={`text-[11px] ${left !== null && left < 0 ? "text-red-500" : "text-muted"}`}>
+                    <div className={`text-[11px] ${left !== null && left < 0 ? "text-red-700 dark:text-red-300" : "text-muted"}`}>
                       {next ? `سررسید: ${formatJalali(next)} (${dayLabel(left ?? 0)})` : "هنوز ثبت نشده"}
                     </div>
                     <DetailsSummary title={p.templateTitle ?? p.title} details={p.details} max={2} />
                   </div>
-                  <div className="flex flex-wrap items-center gap-1">
+                  <div className="row-actions">
                     <Btn
                       v="soft"
                       s="sm"
@@ -787,7 +786,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                       ثبت امروز
                     </Btn>
                     <MoveSelect value={area.id} onMove={(to) => moveItem(p.id, to)} />
-                    <IconBtn name="edit" label={`ویرایش ${p.title}`} onClick={() => setEditEntity({ kind: "periodic", item: p })} />
+                    <IconBtn name="edit" label={`ویرایش ${p.title}`} onClick={() => openEditor({ type: "periodic", id: p.id })} />
                     <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادآور حذف شود؟") && removeItem("periodic", p.id)} />
                   </div>
                 </div>
@@ -796,17 +795,17 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
           </Section>
         )}
 
-        {(!compactSections || hList.length > 0) && (
+        {hList.length > 0 && (
           <Section title="عادت‌ها" count={hList.length}>
-            {hList.length === 0 && <Empty2>عادتی ثبت نشده است.</Empty2>}
             {hList.map((h) => {
               const done = h.days.includes(today);
               return (
-                <div key={h.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+                <div key={h.id} className="area-row">
                   <button
                     type="button"
                     onClick={() => toggleHabitDay(h.id, today)}
                     aria-pressed={done}
+                    aria-label={`ثبت امروز برای ${h.title}`}
                     className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-lg transition ${done ? "bg-emerald-500 text-white" : "bg-surface2"}`}
                   >
                     {done ? "✓" : h.emoji}
@@ -815,38 +814,43 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     <div className="truncate text-sm font-semibold">{h.title}</div>
                     <DetailsSummary title={h.templateTitle ?? h.title} details={h.details} max={2} />
                   </div>
-                  <MoveSelect value={area.id} onMove={(to) => moveItem(h.id, to)} />
-                  <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این عادت حذف شود؟") && removeItem("habits", h.id)} />
+                  <div className="row-actions">
+                    <MoveSelect value={area.id} onMove={(to) => moveItem(h.id, to)} />
+                    <IconBtn name="edit" label={`ویرایش ${h.title}`} onClick={() => openEditor({ type: "habits", id: h.id })} />
+                    <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این عادت حذف شود؟") && removeItem("habits", h.id)} />
+                  </div>
                 </div>
               );
             })}
           </Section>
         )}
 
-        {(!compactSections || sList.length > 0) && (
+        {sList.length > 0 && (
           <Section title="خرید و نیازها" count={sList.length}>
-            {sList.length === 0 && <Empty2>موردی برای خرید ثبت نشده است.</Empty2>}
             {sList.map((s) => (
-              <div key={s.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+              <div key={s.id} className="area-row">
                 <button
                   type="button"
-                  aria-label="خریداری شد"
-                  onClick={() => buyItem(s.id, true)}
-                  className="grid h-6 w-6 shrink-0 place-items-center rounded-md border-2 border-brand transition hover:bg-brand-soft"
+                  aria-label={`ثبت خرید ${s.title}`}
+                  onClick={() => openEditor({ type: "purchase", id: s.id })}
+                  className="check-target grid h-6 w-6 shrink-0 place-items-center rounded-md border-2 border-brand transition hover:bg-brand-soft"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{s.title}</div>
                   <div className="text-[11px] text-muted">{s.kind === "need" ? "ضروری" : "آرزو"}</div>
                   <DetailsSummary title={s.templateTitle ?? s.title} details={s.details} max={2} />
                 </div>
-                <MoveSelect value={area.id} onMove={(to) => moveItem(s.id, to)} />
-                <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این مورد حذف شود؟") && removeItem("shop", s.id)} />
+                <div className="row-actions">
+                  <MoveSelect value={area.id} onMove={(to) => moveItem(s.id, to)} />
+                  <IconBtn name="edit" label={`ویرایش ${s.title}`} onClick={() => openEditor({ type: "shop", id: s.id })} />
+                  <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این مورد حذف شود؟") && removeItem("shop", s.id)} />
+                </div>
               </div>
             ))}
           </Section>
         )}
 
-        {txList && (!compactSections || txList.length > 0) && (
+        {txList && txList.length > 0 && (
           <Section
             title="مالی این بخش"
             count={txList.length}
@@ -857,9 +861,8 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               </a>
             }
           >
-            {txList.length === 0 && <Empty2>تراکنشی برای این بخش ثبت نشده است.</Empty2>}
-            {txList.slice(0, 8).map((t) => (
-              <div key={t.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+            {txList.map((t) => (
+              <div key={t.id} className="area-row">
                 <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-base ${t.type === "income" ? "bg-emerald-500/15" : "bg-red-500/10"}`}>
                   {t.type === "income" ? "📈" : "💸"}
                 </div>
@@ -869,14 +872,17 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     {t.category} • {formatJalali(t.date)}
                   </div>
                 </div>
-                <div className={`shrink-0 text-xs font-bold num ${t.type === "income" ? "text-emerald-600" : "text-red-500"}`}>{toman(t.amount)}</div>
-                <MoveSelect value={area.id} onMove={(to) => moveItem(t.id, to)} />
+                <div className={`max-w-[45%] text-xs font-bold num ${t.type === "income" ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}`}>{toman(t.amount)}</div>
+                <div className="row-actions">
+                  <MoveSelect value={area.id} onMove={(to) => moveItem(t.id, to)} />
+                  <IconBtn name="edit" label={`ویرایش ${t.note || t.category}`} onClick={() => openEditor({ type: "txns", id: t.id })} />
+                </div>
               </div>
             ))}
           </Section>
         )}
 
-        {(!compactSections || nList.length > 0) && (
+        {nList.length > 0 && (
           <Section
             title="یادداشت‌ها"
             count={nList.length}
@@ -886,9 +892,8 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               </a>
             }
           >
-            {nList.length === 0 && <Empty2>یادداشتی ثبت نشده است.</Empty2>}
             {nList.map((n) => (
-              <div key={n.id} className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5">
+              <div key={n.id} className="area-row">
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">
                     {n.pinned ? "📌 " : ""}
@@ -897,8 +902,11 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                   {n.body && <div className="line-clamp-2 text-[11.5px] leading-5 text-muted">{n.body}</div>}
                   <DetailsSummary title={n.templateTitle ?? n.title} details={n.details} max={2} />
                 </div>
-                <MoveSelect value={area.id} onMove={(to) => moveItem(n.id, to)} />
-                <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادداشت حذف شود؟") && removeItem("notes", n.id)} />
+                <div className="row-actions">
+                  <MoveSelect value={area.id} onMove={(to) => moveItem(n.id, to)} />
+                  <IconBtn name="edit" label={`ویرایش ${n.title || "یادداشت"}`} onClick={() => openEditor({ type: "notes", id: n.id })} />
+                  <IconBtn name="trash" label="حذف" danger onClick={() => confirmDelete("این یادداشت حذف شود؟") && removeItem("notes", n.id)} />
+                </div>
               </div>
             ))}
           </Section>
@@ -945,7 +953,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
       <div className="space-y-4">
         <UnifiedActionBar
           onAddNew={() => setPicker({ templateId, vehicleId })}
-          hint={tpl ? `${tpl.hint}` : "یکی از موارد را انتخاب کن یا مورد دلخواهت را ثبت کن."}
+          hint={tpl ? `${tpl.hint}` : "از الگوهای آماده استفاده کن یا مورد دلخواهت را بنویس."}
         />
         {isService && !vehicleId && !hasItems ? (
           <Empty emoji="🚗" title="ابتدا یک خودرو ثبت کن" hint="برای ثبت سرویس‌های دوره‌ای بر اساس کیلومتر و زمان، ابتدا از دکمهٔ بالا خودرویت را اضافه کن." />
@@ -968,7 +976,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const renderGarageActionBar = (templateId: string, vehicleId?: string) => (
     <UnifiedActionBar
       onAddNew={() => setPicker({ templateId: templateId === "all" ? area.templates[0]?.id ?? "" : templateId, vehicleId })}
-      hint="یکی از موارد را انتخاب کن یا مورد دلخواهت را ثبت کن."
+      hint="از الگوهای آماده استفاده کن یا مورد دلخواهت را بنویس."
     />
   );
 
@@ -976,7 +984,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const totalCount =
     openTasks.length + dates.length + periodic.length + habits.length + shop.length + notes.length + txns.length + homeItems.length + bankCards.length + personalDocuments.length;
   const nonGarageTabOptions = [
-    { v: "all", label: "📋 همه", count: totalCount || undefined },
+    { v: "all", label: "همه", count: totalCount || undefined },
     ...area.templates.map((t) => ({
       v: t.id,
       label: templateTabLabel(t),
@@ -989,30 +997,19 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
 
   return (
     <div className="space-y-5">
-      {/* کارت هیروی یکپارچهٔ همهٔ ۸ بخش زندگی */}
-      <section className={`overflow-hidden rounded-3xl bg-gradient-to-br ${area.gradient} p-5 text-white shadow-lg`}>
-        <div className="flex items-center gap-4">
-          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-white/20 text-4xl">{area.emoji}</div>
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-extrabold">{area.label}</h1>
-            <p className="mt-1 text-sm leading-6 opacity-90">{area.tagline}</p>
-          </div>
+      <header className="area-intro" data-area={area.id}>
+        <button type="button" className="icon-action" aria-label="بازگشت به صفحهٔ قبل" onClick={goBack}>
+          <Icon name="back" />
+        </button>
+        <img src={assetUrl(`art/${area.id}.webp`)} className="size-20 object-contain" alt="" />
+        <div className="min-w-0">
+          <h1 className="hidden text-2xl font-extrabold md:block">{area.label}</h1>
+          <p className="text-sm leading-6 text-muted md:mt-1">{area.tagline}</p>
+          {(openTasks.length > 0 || upcoming > 0 || monthSpend > 0) && <p className="mt-1 text-[13px] leading-6 text-brand">
+            {[openTasks.length ? `${fa(openTasks.length)} کار باز` : "", upcoming ? `${fa(upcoming)} یادآور تا ۳۰ روز آینده` : "", monthSpend ? `هزینهٔ این ماه: ${toman(monthSpend)}` : ""].filter(Boolean).join(" · ")}
+          </p>}
         </div>
-        <div className="mt-5 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-white/15 px-2 py-3">
-            <div className="text-xl font-extrabold num">{fa(openTasks.length)}</div>
-            <div className="text-[11px] opacity-90">کار باز</div>
-          </div>
-          <div className="rounded-2xl bg-white/15 px-2 py-3">
-            <div className="text-xl font-extrabold num">{fa(upcoming)}</div>
-            <div className="text-[11px] opacity-90">یادآور ۳۰ روز آینده</div>
-          </div>
-          <div className="rounded-2xl bg-white/15 px-2 py-3">
-            <div className="truncate text-base font-extrabold num">{monthSpend ? toman(monthSpend) : "—"}</div>
-            <div className="text-[11px] opacity-90">هزینهٔ این ماه</div>
-          </div>
-        </div>
-      </section>
+      </header>
 
       {/* گاراژ: نوار تب یکپارچهٔ بخش‌ها */}
       {area.id === "garage" ? (
@@ -1039,7 +1036,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
                     activeTemplate?.id ?? area.templates.find((template) => template.id !== "personal-documents")?.id ?? area.templates[0]?.id ?? "",
                 })
               }
-              hint={activeTemplate ? `${activeTemplate.hint}` : "یکی از موارد را انتخاب کن یا مورد دلخواهت را ثبت کن."}
+              hint={activeTemplate ? `${activeTemplate.hint}` : "از الگوهای آماده استفاده کن یا مورد دلخواهت را بنویس."}
             />
           )}
 
@@ -1047,9 +1044,9 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
           {activeTab === "all" && (
             <div className="space-y-4">
               {area.id === "finance" && (
-                <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
+                <section className="area-section">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="font-extrabold">💳 کارت‌های بانکی</h2>
+                    <h2 className="font-extrabold">کارت‌های بانکی</h2>
                     <button
                       type="button"
                       onClick={() => setActiveTab("finance-cards")}
@@ -1119,7 +1116,8 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
             area={area}
             initialTemplateId={picker.templateId}
             preferredVehicleId={picker.vehicleId}
-            onManual={picker.templateId === "finance-cards" ? undefined : () => openManual(picker.templateId, picker.vehicleId)}
+            onManual={openManual}
+            onAdded={id => { if (activeTab !== "all" && area.id !== "garage") setActiveTab(id); }}
             onClose={() => setPicker(null)}
           />
         )}
@@ -1176,7 +1174,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               notes={d.notes}
               onEdit={() => {
                 setInspectEntity(null);
-                setEditEntity({ kind: "date", item: d });
+                openEditor({ type: "dates", id: d.id });
               }}
             />
           );
@@ -1196,7 +1194,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               notes={p.notes}
               onEdit={() => {
                 setInspectEntity(null);
-                setEditEntity({ kind: "periodic", item: p });
+                openEditor({ type: "periodic", id: p.id });
               }}
             />
           );
@@ -1213,38 +1211,11 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               notes={t.notes}
               onEdit={() => {
                 setInspectEntity(null);
-                setEditEntity({ kind: "task", item: t });
+                openEditor({ type: "tasks", id: t.id });
               }}
             />
           );
         })()}
-      </Modal>
-
-      {/* ویرایش یکپارچهٔ کار / یادآور / مورد دوره‌ای از داخل صفحهٔ بخش */}
-      <Modal
-        open={!!editEntity}
-        onClose={() => setEditEntity(null)}
-        title={editEntity ? `ویرایش: ${editEntity.item.title}` : ""}
-      >
-        {editEntity?.kind === "task" && (
-          <TaskForm key={editEntity.item.id} initial={editEntity.item} onClose={() => setEditEntity(null)} />
-        )}
-        {editEntity?.kind === "date" && (
-          <DateForm
-            key={editEntity.item.id}
-            initial={editEntity.item}
-            vehicleId={editEntity.item.vehicleId}
-            onClose={() => setEditEntity(null)}
-          />
-        )}
-        {editEntity?.kind === "periodic" && (
-          <PeriodicForm
-            key={editEntity.item.id}
-            initial={editEntity.item}
-            vehicleId={editEntity.item.vehicleId ?? null}
-            onClose={() => setEditEntity(null)}
-          />
-        )}
       </Modal>
 
       {/* ثبت دستی سرویس / سند / تعمیر و سایر هزینه‌های خودرو */}

@@ -92,9 +92,18 @@ export function parseISO(iso: string) {
   const [y, m, d] = datePart.split("-").map(Number);
   return { y, m, d };
 }
-export function todayISO() {
-  const n = new Date();
+export function todayISO(n = new Date()) {
   return toISO(n.getFullYear(), n.getMonth() + 1, n.getDate());
+}
+export function localDateOf(timestamp: string) {
+  if (!timestamp.includes("T")) return timestamp;
+  const d = new Date(timestamp);
+  return Number.isFinite(d.getTime()) ? todayISO(d) : "";
+}
+export function isISODate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const { y, m, d } = parseISO(value);
+  return y >= 1000 && y < 3800 && new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10) === value;
 }
 export function isoToJalali(iso: string) {
   const { y, m, d } = parseISO(iso);
@@ -119,13 +128,27 @@ export function diffDays(a: string, b: string) {
 export function weekdayIndex(iso: string) {
   return new Date(utc(iso)).getUTCDay();
 }
-export function addJalaliMonths(iso: string, n: number) {
+export function addJalaliMonths(iso: string, n: number, anchorDay?: number) {
   const j = isoToJalali(iso);
   const total = Math.max(0, j.jy * 12 + (j.jm - 1) + n);
   const jy = Math.floor(total / 12);
   const jm = (total % 12) + 1;
-  const jd = Math.min(j.jd, jalaliMonthLength(jy, jm));
+  const jd = Math.min(anchorDay ?? j.jd, jalaliMonthLength(jy, jm));
   return jalaliToISO(jy, jm, jd);
+}
+
+/** Always project from the original day so 30 Esfand returns in a leap year. */
+export function anniversary(iso: string, year: number) {
+  const { jy, jm, jd } = isoToJalali(iso);
+  if (year < jy) return undefined;
+  return jalaliToISO(year, jm, Math.min(jd, jalaliMonthLength(year, jm)));
+}
+
+export function nextAnniversary(iso: string, today: string) {
+  if (iso >= today) return iso;
+  const { jy } = isoToJalali(today);
+  const date = anniversary(iso, jy);
+  return date && date >= today ? date : anniversary(iso, jy + 1) ?? iso;
 }
 
 const faDigits = "۰۱۲۳۴۵۶۷۸۹";

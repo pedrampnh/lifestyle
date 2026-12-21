@@ -1,6 +1,9 @@
 // فروشگاه داده‌ی آفلاین: همه‌چیز در حافظه + ذخیره در IndexedDB
 import { useSyncExternalStore } from "react";
-import { addDays, addJalaliMonths, jalaliMonthLength, jalaliToISO, todayISO } from "./jalali";
+import { addDays, addJalaliMonths, diffDays, isISODate, isoToJalali, jalaliMonthLength, jalaliToISO, nextAnniversary, todayISO } from "./jalali";
+import { Persistence, StorageConflict } from "./persistence";
+import { isObj, readCollection } from "./records";
+import { isAreaId } from "./areas";
 import { DEFAULT_AREA_ORDER, DEFAULT_BOTTOM_NAV, DEFAULT_HOME_SHORTCUTS, sanitizeAreaOrder, sanitizeBottomNav, sanitizeHomeCards, sanitizeHomeShortcuts, type HomeCardId } from "./config";
 import { isLicenseTitle, LEGACY_LICENSE_VALIDITY_YEARS } from "./date-rules";
 import { getPersonalDocumentType, type PersonalDocument, type PersonalDocumentKind } from "./personal-documents";
@@ -22,6 +25,7 @@ export type Task = {
   doneAt?: string;
   status?: "todo" | "doing";
   repeat: Repeat;
+  repeatDay?: number;
   subtasks: { id: string; t: string; done: boolean }[];
   /** شناسهٔ کارت بانکی مرتبط (برای کار خودکار درخواست صدور کارت جدید) */
   cardId?: string | null;
@@ -321,88 +325,110 @@ export const uid = () =>
     : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 /* ---------- IndexedDB ---------- */
-const DB_NAME = "zendegi-yar";
-const STORE = "kv";
-function openDB(): Promise<IDBDatabase> {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open(DB_NAME, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-async function idbGetAll(): Promise<Record<string, unknown>> {
-  const db = await openDB();
-  return new Promise((res, rej) => {
-    const out: Record<string, unknown> = {};
-    const tx = db.transaction(STORE, "readonly");
-    const req = tx.objectStore(STORE).openCursor();
-    req.onsuccess = () => {
-      const c = req.result;
-      if (c) {
-        out[String(c.key)] = c.value;
-        c.continue();
-      } else res(out);
-    };
-    req.onerror = () => rej(req.error);
-  });
-}
-async function idbPutMany(entries: [string, unknown][]) {
-  const db = await openDB();
-  return new Promise<void>((res, rej) => {
-    const tx = db.transaction(STORE, "readwrite");
-    const st = tx.objectStore(STORE);
-    entries.forEach(([k, v]) => st.put(v, k));
-    tx.oncomplete = () => res();
-    tx.onerror = () => rej(tx.error);
-  });
-}
-
+type SaveStatus = "saved" | "saving" | "local" | "error" | "conflict" | "recovery" | "invalid";
+const storage = new Persistence();
+let status: SaveStatus = "saved";
+let recoveryData: Record<string, unknown> | undefined;
+export const useSaveStatus = () => useSyncExternalStore(subscribe, () => status, () => "saved" as const);
+export const discardConflictCopy = () => storage.discardConflictCopy();
+export const canRecover = () => !!recoveryData;
 const dirty = new Set<keyof Data>();
-let timer: ReturnType<typeof setTimeout> | null = null;
+let writing = false;
+let scheduled = false;
+let refreshing = false;
+let refreshAgain = false;
+let changes: BroadcastChannel | undefined;
+
+const pick = (keys: (keyof Data)[]) => Object.fromEntries(keys.map(k => [k, state[k]]));
+
 function schedulePersist(keys: (keyof Data)[]) {
+  if (typeof window === "undefined") return;
   keys.forEach((k) => dirty.add(k));
-  if (timer) clearTimeout(timer);
-  timer = setTimeout(flush, 120);
+  if (refreshing && state.ready) {
+    status = "conflict";
+    return;
+  }
+  if (scheduled || writing || status === "invalid" || status === "conflict" || status === "recovery") return;
+  scheduled = true;
+  status = "saving";
+  // Batch synchronous linked updates, but start the transaction before the
+  // browser can handle the next click, navigation or page reload.
+  queueMicrotask(flush);
 }
 async function flush() {
+  scheduled = false;
+  if (writing || !dirty.size) return;
+  writing = true;
   const keys = [...dirty];
   dirty.clear();
-  const entries = keys.map((k) => [k, state[k]] as [string, unknown]);
   try {
-    await idbPutMany(entries);
-  } catch {
-    try {
-      entries.forEach(([k, v]) => localStorage.setItem("zy:" + k, JSON.stringify(v)));
-    } catch {}
+    status = await storage.save(pick(keys), pick(DATA_KEYS));
+    try { changes?.postMessage("updated"); } catch { /* optional cross-tab notification */ }
+  } catch (e) {
+    keys.forEach(k => dirty.add(k));
+    status = e instanceof StorageConflict ? "conflict" : "error";
+  } finally {
+    writing = false;
+    if (dirty.size && status !== "conflict" && status !== "error") schedulePersist([]);
+    emit();
   }
 }
+export function retrySave() {
+  if (status === "error") schedulePersist(DATA_KEYS);
+}
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => {
-    if (dirty.size) void flush();
+  window.addEventListener("beforeunload", (event) => {
+    if (!dirty.size && !writing) return;
+    event.preventDefault();
+    event.returnValue = true;
   });
 }
 
 let initPromise: Promise<void> | null = null;
+async function readStore() {
+  if (refreshing) { refreshAgain = true; return; }
+  refreshing = true;
+  try {
+    const loaded = await storage.load(DATA_KEYS);
+    if (state.ready && (dirty.size || document.querySelector('[role="dialog"]'))) {
+      status = "conflict";
+      return;
+    }
+    recoveryData = loaded.values;
+    const data = normalizeData(loaded.values);
+    const migrated = data.personalDocuments.length > (Array.isArray(loaded.values.personalDocuments) ? loaded.values.personalDocuments.length : 0);
+    recoveryData = storage.conflictCopy;
+    state = { ...data, ready: true };
+    status = storage.conflictCopy ? "recovery" : loaded.mode;
+    refreshing = false;
+    if (status === "saved" && loaded.migrate) schedulePersist(DATA_KEYS);
+    else if (status === "saved" && migrated) schedulePersist(["personalDocuments", "dates"]);
+  } catch {
+    status = "invalid";
+  } finally {
+    refreshing = false;
+    emit();
+    if (refreshAgain && (status === "saved" || status === "local")) {
+      refreshAgain = false;
+      void readStore();
+    }
+  }
+}
+
 export function initStore() {
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    let stored: Record<string, unknown> = {};
+    await readStore();
     try {
-      stored = await idbGetAll();
-    } catch {
-      DATA_KEYS.forEach((k) => {
-        try {
-          const v = localStorage.getItem("zy:" + k);
-          if (v) stored[k] = JSON.parse(v);
-        } catch {}
-      });
-    }
-    // داده‌های ذخیره‌شده را نرمال می‌کنیم تا یک رکورد خراب کل برنامه را از کار نیندازد
-    state = { ...normalizeData(stored), ready: true };
-    if (removedLegacyPhotos) schedulePersist(["vehicles"]);
-    if (migratedLegacyDocuments) schedulePersist(["personalDocuments", "dates"]);
-    emit();
+      changes = new BroadcastChannel("zy:changes");
+      changes.onmessage = () => {
+        if (status !== "saved" && status !== "local") return;
+        if (document.querySelector('[role="dialog"]')) {
+          status = "conflict";
+          emit();
+        } else void readStore();
+      };
+    } catch { /* Revision checks still protect browsers without BroadcastChannel. */ }
     try {
       await navigator.storage?.persist?.();
     } catch {}
@@ -424,10 +450,39 @@ export function addItem<K extends CollKey>(k: K, item: NewItem<K>): string {
   return id;
 }
 export function updateItem<K extends CollKey>(k: K, id: string, patch: Partial<Item<K>>) {
+  if (k === "tasks" && "due" in patch && !("repeatDay" in patch)) {
+    const old = state.tasks.find(t => t.id === id);
+    if (old?.due !== patch.due) patch = { ...patch, repeatDay: undefined };
+  }
   setState({
     [k]: (state[k] as { id: string }[]).map((x) => (x.id === id ? { ...x, ...patch } : x)),
   } as Partial<Data>);
 }
+function detachExpense(id: string): Partial<Data> {
+  const patch: Partial<Data> = {};
+  for (const field of ["shop", "logs"] as const) {
+    if (state[field].some(x => x.txnId === id)) {
+      Object.assign(patch, { [field]: state[field].map(x => x.txnId === id ? { ...x, txnId: undefined } : x) });
+    }
+  }
+  return patch;
+}
+
+export function editTransaction(original: Txn, patch: Partial<Txn>) {
+  const changed = (patch.amount !== undefined && patch.amount !== original.amount) || (patch.type && patch.type !== original.type);
+  const links = changed ? detachExpense(original.id) : {};
+  setState({ ...links, txns: state.txns.map(t => t.id === original.id ? { ...t, ...patch } : t) });
+}
+
+export function clearDoneTasks() {
+  const overrides = { ...state.settings.areaOverrides };
+  const tasks = state.tasks.filter(task => {
+    if (task.done) delete overrides[task.id];
+    return !task.done;
+  });
+  setState({ tasks, settings: { ...state.settings, areaOverrides: overrides } });
+}
+
 export function removeItem(k: CollKey, id: string) {
   const patch: Partial<Data> = { [k]: (state[k] as { id: string }[]).filter((x) => x.id !== id) } as Partial<Data>;
   if (k === "vehicles") {
@@ -443,12 +498,21 @@ export function removeItem(k: CollKey, id: string) {
     // یادآور انقضای سند هم با خود سند حذف می‌شود.
     patch.dates = state.dates.filter((x) => x.documentId !== id);
   }
+  if (k === "txns") Object.assign(patch, detachExpense(id));
+  const overrides = { ...state.settings.areaOverrides };
+  for (const field of Object.keys(patch) as CollKey[]) {
+    const remaining = new Set(patch[field]?.map(x => x.id));
+    for (const row of state[field]) if (!remaining.has(row.id)) delete overrides[row.id];
+  }
+  if (Object.keys(overrides).length !== Object.keys(state.settings.areaOverrides).length) {
+    patch.settings = { ...state.settings, areaOverrides: overrides };
+  }
   setState(patch);
 }
 
 /* ---------- همگام‌سازی خودکار یادآوری انقضای کارت بانکی ---------- */
 export function bankCardExpiryISO(card: Pick<BankCard, "expYear" | "expMonth">): string {
-  const y = Math.max(1390, Math.min(1430, Math.round(card.expYear)));
+  const y = Math.round(card.expYear);
   const m = Math.max(1, Math.min(12, Math.round(card.expMonth)));
   return jalaliToISO(y, m, jalaliMonthLength(y, m));
 }
@@ -506,58 +570,81 @@ export function getState() {
 }
 
 /* ---------- عملیات ویژه ---------- */
-export function nextRepeat(due: string, r: Repeat) {
-  if (r === "daily") return addDays(due, 1);
-  if (r === "weekly") return addDays(due, 7);
-  if (r === "monthly") return addJalaliMonths(due, 1);
-  if (r === "yearly") return addJalaliMonths(due, 12);
-  return due;
+export function nextRepeat(due: string, repeat: Repeat, today = due, anchorDay?: number) {
+  if (repeat === "daily" || repeat === "weekly") {
+    const step = repeat === "daily" ? 1 : 7;
+    return addDays(due, step * Math.max(1, Math.ceil(diffDays(today, due) / step)));
+  }
+  if (repeat !== "monthly" && repeat !== "yearly") return due;
+  const start = isoToJalali(due);
+  const now = isoToJalali(today);
+  const step = repeat === "yearly" ? 12 : 1;
+  const months = (now.jy - start.jy) * 12 + now.jm - start.jm;
+  const offset = step * Math.max(1, Math.floor(months / step));
+  const candidate = addJalaliMonths(due, offset, anchorDay);
+  return candidate < today ? addJalaliMonths(due, offset + step, anchorDay) : candidate;
 }
 export function toggleTask(id: string) {
   const t = state.tasks.find((x) => x.id === id);
   if (!t) return;
+  const today = todayISO();
   if (!t.done && t.repeat !== "none") {
-    const base = t.due && t.due > todayISO() ? t.due : t.due ?? todayISO();
-    let nd = nextRepeat(base, t.repeat);
-    while (nd < todayISO()) nd = nextRepeat(nd, t.repeat);
-    addItem("tasks", { ...t, repeat: "none", done: true, doneAt: todayISO() } as NewItem<"tasks">);
-    updateItem("tasks", id, { due: nd, subtasks: t.subtasks.map((s) => ({ ...s, done: false })) });
+    const base = isISODate(t.due) ? t.due : today;
+    const repeatDay = t.repeatDay ?? isoToJalali(base).jd;
+    const next = nextRepeat(base, t.repeat, today, repeatDay);
+    const copy = addItem("tasks", { ...t, repeat: "none", repeatDay: undefined, done: true, doneAt: today });
+    const overrides = state.settings.areaOverrides;
+    if (overrides[id]) setSettings({ areaOverrides: { ...overrides, [copy]: overrides[id] } });
+    updateItem("tasks", id, { due: next, repeatDay, status: "todo", subtasks: t.subtasks.map(s => ({ ...s, done: false })) });
     return;
   }
-  updateItem("tasks", id, { done: !t.done, doneAt: !t.done ? todayISO() : undefined });
+  updateItem("tasks", id, { done: !t.done, doneAt: !t.done ? today : undefined });
 }
 export function toggleHabitDay(id: string, day: string) {
   const h = state.habits.find((x) => x.id === id);
-  if (!h) return;
+  if (!h || !isISODate(day) || day > todayISO()) return;
   const days = h.days.includes(day) ? h.days.filter((d) => d !== day) : [...h.days, day];
   updateItem("habits", id, { days });
 }
-export function buyItem(id: string, bought: boolean, price?: number) {
-  updateItem("shop", id, {
-    bought,
-    boughtAt: bought ? todayISO() : undefined,
-    ...(bought ? {} : { txnId: undefined }),
-    ...(price !== undefined ? { price } : {}),
-  });
+export function buyItem(id: string, bought: boolean, price?: number, recordExpense = false) {
+  const item = state.shop.find(x => x.id === id);
+  if (!item || item.bought === bought) return;
+  const boughtAt = bought ? todayISO() : undefined;
+  let txnId: string | undefined;
+  if (!bought && item.txnId) removeItem("txns", item.txnId);
+  if (boughtAt && recordExpense && price) {
+    txnId = addItem("txns", { type: "expense", amount: price * item.qty, category: "خرید", date: boughtAt, note: item.title });
+  }
+  updateItem("shop", id, { bought, boughtAt, txnId, ...(bought ? { price } : {}) });
 }
 
-export function exportData(opts?: { includeCvv?: boolean }): string {
+export function editPurchase(item: ShopItem, patch: Partial<ShopItem>) {
+  const next = { ...item, ...patch };
+  updateItem("shop", item.id, patch);
+  if (!item.txnId) return;
+  // Editing the shopping list must not move an old expense to today's month.
+  if (!next.price) removeItem("txns", item.txnId);
+  else updateItem("txns", item.txnId, { amount: next.price * next.qty, ...(next.title !== item.title ? { note: next.title } : {}) });
+}
+
+export function exportData(opts?: { includeCvv?: boolean; recovery?: boolean }): string {
+  const source = opts?.recovery ? recoveryData : state;
+  if (!source) throw new Error("نسخه‌ای برای دریافت در دسترس نیست.");
   const out: Record<string, unknown> = { app: "zendegi-yar", version: 1, exportedAt: new Date().toISOString() };
   DATA_KEYS.forEach((k) => {
-    if (k === "bankCards" && !opts?.includeCvv) {
-      out[k] = state.bankCards.map((c) => {
-        if (!c.cvv) return c;
+    if (k === "bankCards" && !opts?.includeCvv && Array.isArray(source[k])) {
+      out[k] = source[k].map((c) => {
+        if (!isObj(c)) return c;
         const { cvv: _omit, ...rest } = c;
         return rest;
       });
     } else {
-      out[k] = state[k];
+      out[k] = source[k];
     }
   });
   return JSON.stringify(out);
 }
 /* ---------- بازیابی با اعتبارسنجی ---------- */
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const COLLECTIONS = DATA_KEYS.filter((k) => k !== "settings") as Exclude<keyof Data, "settings">[];
 
 function sanitizeStringList(v: unknown, fallback: string[]) {
@@ -565,11 +652,6 @@ function sanitizeStringList(v: unknown, fallback: string[]) {
   const uniq = Array.from(new Set(arr));
   return uniq.length ? uniq : fallback;
 }
-
-/** داده‌های خوانده‌شده از IndexedDB/localStorage را به شکل امن نرمال می‌کند. */
-/** کارت‌های کارتونیِ قدیمی عکس واقعی نیستند؛ موقع بارگذاری برداشته می‌شوند تا عکس واقعی جایگزین شود. */
-let removedLegacyPhotos = false;
-let migratedLegacyDocuments = false;
 
 /** رکوردهای تب اسناد در نسخهٔ قدیمی را به مدل اختصاصی سند تبدیل می‌کند. */
 function migrateLegacyPersonalDocuments(out: Record<string, unknown>) {
@@ -624,58 +706,39 @@ function migrateLegacyPersonalDocuments(out: Record<string, unknown>) {
     const link = links.get(date.id);
     return link ? { ...date, documentId: link.documentId, title: `${link.title} · انقضا`, repeatYearly: false } : date;
   });
-  migratedLegacyDocuments = true;
-}
-
-function stripLegacyPhotos(list: unknown[]): unknown[] {
-  return list.map((x) => {
-    if (!isObj(x) || x.photoProvider !== "template") return x;
-    removedLegacyPhotos = true;
-    return { ...x, photoUrl: undefined, photoSource: undefined, photoQuery: undefined, photoProvider: undefined };
-  });
 }
 
 function normalizeData(raw: Record<string, unknown>): Data {
   const out = emptyData() as unknown as Record<string, unknown>;
-  for (const k of DATA_KEYS) {
-    if (k === "settings") continue;
-    const v = raw[k];
-    out[k] = Array.isArray(v) ? v.filter((x) => isObj(x) && typeof x.id === "string" && x.id !== "") : [];
-  }
-  out.vehicles = stripLegacyPhotos(out.vehicles as unknown[]);
+  for (const k of COLLECTIONS) if (raw[k] !== undefined) out[k] = readCollection(k, raw[k]);
   // گواهینامه هرگز سالانه تکرار نمی‌شود؛ رکوردهای قدیمی بدون فیلد اعتبار، ۱۰ ساله در نظر گرفته می‌شوند.
   out.dates = (out.dates as ImportantDate[]).map((d) =>
-    isLicenseTitle(d.title)
+    isLicenseTitle(d.templateTitle ?? d.title)
       ? { ...d, repeatYearly: false, validityYears: d.validityYears ?? LEGACY_LICENSE_VALIDITY_YEARS }
       : d,
   );
   migrateLegacyPersonalDocuments(out);
   const s = raw.settings;
+  if (s !== undefined && !isObj(s)) throw new Error("تنظیمات معتبر نیست.");
   const merged = { ...defaultSettings, ...(isObj(s) ? s : {}) } as Settings;
+  if (!["light", "dark", "system"].includes(merged.theme)) merged.theme = "system";
+  if (typeof merged.lastBackup !== "string") merged.lastBackup = "";
+  if (!Number.isSafeInteger(merged.budget) || merged.budget < 0) throw new Error("بودجه معتبر نیست.");
+  merged.notify = merged.notify === true;
   merged.bottomNav = sanitizeBottomNav(merged.bottomNav);
   merged.homeShortcuts = sanitizeHomeShortcuts(merged.homeShortcuts);
   merged.homeCards = sanitizeHomeCards(merged.homeCards);
   merged.taskCategories = sanitizeStringList(merged.taskCategories, DEFAULT_TASK_CATEGORIES);
   merged.expenseCategories = sanitizeStringList(merged.expenseCategories, DEFAULT_EXPENSE_CATEGORIES);
   merged.incomeCategories = sanitizeStringList(merged.incomeCategories, DEFAULT_INCOME_CATEGORIES);
-  if (!isObj(merged.areaOverrides)) merged.areaOverrides = {};
+  merged.areaOverrides = Object.fromEntries(Object.entries(isObj(merged.areaOverrides) ? merged.areaOverrides : {}).filter(([, v]) => isAreaId(v)));
   merged.areaOrder = sanitizeAreaOrder(merged.areaOrder);
   merged.templatesOpenByDefault = merged.templatesOpenByDefault === true;
   out.settings = merged;
   return out as unknown as Data;
 }
 
-function checkCollection(k: string, v: unknown): Record<string, unknown>[] {
-  if (!Array.isArray(v)) throw new Error(`بخش «${k}» در فایل معتبر نیست`);
-  v.forEach((item, i) => {
-    if (!isObj(item) || typeof item.id !== "string" || item.id === "") {
-      throw new Error(`آیتم ${i + 1} در بخش «${k}» شناسه ندارد`);
-    }
-  });
-  return v as Record<string, unknown>[];
-}
-
-export function importData(raw: string | Record<string, unknown>) {
+function prepareImport(raw: string | Record<string, unknown>) {
   let obj: unknown = raw;
   if (typeof raw === "string") {
     try {
@@ -687,26 +750,36 @@ export function importData(raw: string | Record<string, unknown>) {
   if (!isObj(obj) || (obj.app !== undefined && obj.app !== "zendegi-yar")) {
     throw new Error("این فایل پشتیبان زندگی‌یار نیست");
   }
-  const patch: Record<string, unknown> = {};
-  for (const k of COLLECTIONS) {
-    if (obj[k] !== undefined) patch[k] = checkCollection(k, obj[k]);
-  }
-  if (Array.isArray(patch.vehicles)) patch.vehicles = stripLegacyPhotos(patch.vehicles);
-  if (obj.settings !== undefined) {
-    if (!isObj(obj.settings)) throw new Error("بخش «settings» در فایل معتبر نیست");
-    patch.settings = { ...defaultSettings, ...obj.settings };
-  }
-  if (!Object.keys(patch).length) throw new Error("هیچ داده‌ی معتبری در فایل پیدا نشد");
-  const normalized = normalizeData({ ...state, ...patch } as Record<string, unknown>);
+  if (obj.version !== undefined && obj.version !== 1) throw new Error("نسخهٔ این پشتیبان پشتیبانی نمی‌شود.");
+  const source = obj;
+  const keys = DATA_KEYS.filter(k => source[k] !== undefined);
+  if (!keys.length) throw new Error("هیچ داده‌ی معتبری در فایل پیدا نشد");
+  const normalized = normalizeData({ ...state, ...source });
   const normalizedPatch: Partial<Data> = {};
-  for (const k of Object.keys(patch) as (keyof Data)[]) {
+  for (const k of keys) {
     (normalizedPatch as Record<string, unknown>)[k] = normalized[k];
   }
-  if (normalized.personalDocuments.length > (Array.isArray(patch.personalDocuments) ? patch.personalDocuments.length : state.personalDocuments.length)) {
+  if (normalized.personalDocuments.length > (Array.isArray(source.personalDocuments) ? source.personalDocuments.length : state.personalDocuments.length)) {
     normalizedPatch.personalDocuments = normalized.personalDocuments;
     normalizedPatch.dates = normalized.dates;
   }
-  setState(normalizedPatch);
+  return normalizedPatch;
+}
+
+export function importData(raw: string | Record<string, unknown>, approve?: (count: number) => boolean) {
+  const patch = prepareImport(raw);
+  const count = COLLECTIONS.reduce((sum, key) => sum + (patch[key]?.length ?? 0), 0);
+  if (approve && !approve(count)) return false;
+  if (status === "invalid") {
+    const missing = DATA_KEYS.some(k => recoveryData?.[k] !== undefined && patch[k] === undefined);
+    if (!recoveryData || missing) throw new Error("برای بازیابی، فایل باید همهٔ بخش‌های موجود را داشته باشد.");
+    state = { ...emptyData(), ...patch, ready: true };
+    status = "saved";
+    recoveryData = undefined;
+    schedulePersist(DATA_KEYS);
+    emit();
+  } else setState(patch);
+  return true;
 }
 
 export function wipeAll() {
@@ -736,9 +809,9 @@ export function periodicInfo(p: Periodic, vehicle?: Vehicle | null, today = toda
     hasAny = true;
     dueDate = addDays(p.lastDate, p.intervalDays);
     const start = p.lastDate;
-    const diff = Math.round((Date.parse(dueDate) - Date.parse(today)) / 86400000);
+    const diff = diffDays(dueDate, today);
     daysLeft = diff;
-    const used = Math.round((Date.parse(today) - Date.parse(start)) / 86400000);
+    const used = diffDays(today, start);
     pct = Math.max(pct, (used / p.intervalDays) * 100);
     if (diff < 0) over = true;
     else if (diff <= Math.max(7, Math.round(p.intervalDays * 0.1))) soon = true;
@@ -761,12 +834,11 @@ export function periodicInfo(p: Periodic, vehicle?: Vehicle | null, today = toda
   };
 }
 
+export function repeatsYearly(d: ImportantDate) {
+  return d.repeatYearly && !isLicenseTitle(d.templateTitle ?? d.title);
+}
+
 export function dateDaysLeft(d: ImportantDate, today = todayISO()) {
-  let date = d.date;
-  if (d.repeatYearly && !isLicenseTitle(d.title)) {
-    // سقف تکرار تا از حلقهٔ بی‌پایان روی تاریخ نامعتبر جلوگیری شود
-    let guard = 0;
-    while (date < today && guard++ < 200) date = addJalaliMonths(date, 12);
-  }
-  return { date, days: Math.round((Date.parse(date) - Date.parse(today)) / 86400000) };
+  const date = repeatsYearly(d) ? nextAnniversary(d.date, today) : d.date;
+  return { date, days: diffDays(date, today) };
 }

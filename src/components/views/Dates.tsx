@@ -1,4 +1,5 @@
 "use client";
+import { useEditor } from "../editor-context";
 import { useMemo, useState } from "react";
 import { addItem, dateDaysLeft, removeItem, updateItem, useData, type DateCategory, type ImportantDate } from "@/lib/store";
 import { getGarageDateTemplates, getOccasionTemplates, type DateTemplateEntry } from "@/lib/areas";
@@ -38,7 +39,7 @@ type Tpl = DateTemplateEntry;
 const CAR_TPL: Tpl[] = getGarageDateTemplates();
 const OCCASION_TPL: Tpl[] = getOccasionTemplates();
 
-const allowedCats = (vehicleId?: string | null) => (vehicleId ? CAR_CATS : OCCASION_CATS);
+const allowedCats = (vehicleId?: string | null) => vehicleId ? CAR_CATS : OCCASION_CATS;
 
 export function DateForm({
   initial,
@@ -52,8 +53,9 @@ export function DateForm({
   onClose: () => void;
 }) {
   const vehicles = useData("vehicles");
-  const allowed = allowedCats(vehicleId);
-  const fallback = allowed[0];
+  const allowed = [...allowedCats(initial?.vehicleId || vehicleId)];
+  if (initial?.category && DATE_CATS[initial.category] && !allowed.includes(initial.category)) allowed.push(initial.category);
+  const fallback = vehicleId ? allowed[0] : "other";
   const initialCat = initial?.category ?? tpl?.category ?? fallback;
   const initialTitle = initial?.title ?? tpl?.title ?? "";
   const schemaKey = initial?.templateTitle ?? tpl?.title ?? initialTitle;
@@ -70,7 +72,7 @@ export function DateForm({
   const [f, setF] = useState({
     title: initialTitle,
     date: (initial?.date ?? hydrated.corePatch.date ?? (todayISO() as string)) as string | undefined,
-    category: (allowed.includes(initialCat) ? initialCat : fallback) as DateCategory,
+    category: initialCat as DateCategory,
     repeatYearly: isLicenseTitle(initialTitle) ? false : initial?.repeatYearly ?? tpl?.yearly ?? false,
     validityYears: initial?.validityYears ?? tpl?.validityYears ?? (initial && isLicenseTitle(initial.title) ? LEGACY_LICENSE_VALIDITY_YEARS : NEW_LICENSE_VALIDITY_YEARS),
     amount: initial?.amount ?? hydrated.corePatch.amount,
@@ -82,10 +84,10 @@ export function DateForm({
   const resolvedSchemaTitle = initial?.templateTitle ?? (tpl?.title || (getTemplateMeta(f.title, f.category).matched ? f.title : undefined));
   const meta = getTemplateMeta(resolvedSchemaTitle ?? f.title, f.category);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
-  const license = isLicenseTitle(f.title);
+  const license = isLicenseTitle(resolvedSchemaTitle ?? f.title);
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const save = () => {
-    if (!f.title.trim() || !f.date) return;
+    if (!f.title.trim() || !f.date) return toast("عنوان و تاریخ را وارد کن.");
     const detailsError = validateTemplateDetails(meta.matched ? resolvedSchemaTitle ?? f.title : f.title, details, {
       amount: f.amount,
       date: f.date,
@@ -96,11 +98,11 @@ export function DateForm({
       date: f.date,
       title: f.title.trim(),
       templateTitle: meta.matched ? resolvedSchemaTitle ?? f.title.trim() : undefined,
-      vehicleId: meta.showVehicle ? f.vehicleId || null : null,
+      vehicleId: meta.showVehicle ? f.vehicleId || null : initial?.vehicleId ?? null,
       repeatYearly: license ? false : meta.showRepeatYearly ? f.repeatYearly : false,
       validityYears: license ? licenseValidityYears(f.validityYears) : undefined,
-      amount: meta.showAmount ? f.amount : undefined,
-      photo: meta.showPhoto ? f.photo : undefined,
+      amount: meta.showAmount ? f.amount : initial?.amount,
+      photo: meta.showPhoto ? f.photo : initial?.photo,
       details: cleanDetails(details, preservedUnknown),
     };
     if (initial) updateItem("dates", initial.id, data);
@@ -124,7 +126,7 @@ export function DateForm({
 
   const titleInput = (
     <Field label="عنوان">
-      <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={vehicleId ? "مثلاً بیمه شخص ثالث" : "مثلاً تولد مریم"} />
+      <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={vehicleId ? "مثلاً بیمه شخص ثالث" : "مثلاً تولد مریم"} />
     </Field>
   );
 
@@ -135,7 +137,7 @@ export function DateForm({
       {meta.matched ? (() => {
     const coreDateNode = (
       <Field label={meta.coreDateLabel} hint={meta.coreDateHint}>
-        <DateInput value={f.date} onChange={(d) => set("date", d)} />
+        <DateInput yearRange={f.category === "birthday" ? "birth" : "default"} value={f.date} onChange={(d) => set("date", d)} />
       </Field>
     );
     const coreAmountNode = meta.showAmount ? (
@@ -228,21 +230,12 @@ export function DateForm({
   })() : (
     <>
       <Field label="دسته‌بندی">
-        <div className="flex flex-wrap gap-1.5">
-          {allowed.map((c) => (
-            <button
-              type="button"
-              key={c}
-              onClick={() => set("category", c)}
-              className={`rounded-full border px-3 py-1 text-xs ${f.category === c ? "border-brand bg-brand-soft text-brand" : "border-line"}`}
-            >
-              {DATE_CATS[c].emoji} {DATE_CATS[c].label}
-            </button>
-          ))}
-        </div>
+        <select className={inputCls} value={f.category} onChange={event => set("category", event.target.value as DateCategory)}>
+          {allowed.map(c => <option key={c} value={c}>{DATE_CATS[c].label}</option>)}
+        </select>
       </Field>
       <Field label="تاریخ">
-        <DateInput value={f.date} onChange={(d) => set("date", d)} />
+        <DateInput yearRange={f.category === "birthday" ? "birth" : "default"} value={f.date} onChange={(d) => set("date", d)} />
       </Field>
       {license ? (
         <Field label="اعتبار گواهینامه" hint="موارد جدید ۵ سال و موارد قدیمی ۱۰ سال">
@@ -287,6 +280,7 @@ export function DateForm({
 
 export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string | null; onOpenTemplates?: () => void }) {
   const all = useData("dates");
+  const open = useEditor();
   const vehicles = useData("vehicles");
   const [edit, setEdit] = useState<{ item?: ImportantDate; tpl?: Tpl } | undefined>();
   const [inspect, setInspect] = useState<ImportantDate | undefined>();
@@ -319,7 +313,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
           const tone = days < 0 ? "red" : days <= 7 ? "red" : days <= 30 ? "amber" : "green";
           const veh = vehicles.find((v) => v.id === d.vehicleId);
           const cat = DATE_CATS[d.category] ?? DATE_CATS.other;
-          const license = isLicenseTitle(d.title);
+          const license = isLicenseTitle(d.templateTitle ?? d.title);
           const yearly = d.repeatYearly && !license;
           const renewalYears = license ? licenseValidityYears(d.validityYears, LEGACY_LICENSE_VALIDITY_YEARS) : 1;
           return (
@@ -350,7 +344,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
                 <div className="flex flex-col items-end gap-1">
                   <Badge tone={tone}>{days < 0 ? `منقضی شده (${relativeDays(date)})` : days === 0 ? "امروز!" : `${fa(days)} روز مانده`}</Badge>
                   <div className="flex items-center gap-1">
-                    {!yearly && days <= 30 && (
+                    {!yearly && !d.cardId && !d.documentId && days <= 30 && (
                       <Btn
                         s="sm"
                         v="soft"
@@ -366,7 +360,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
                         {license ? `تمدید ${fa(renewalYears)} ساله` : "تمدید ۱ ساله"}
                       </Btn>
                     )}
-                    <IconBtn name="edit" label="ویرایش" onClick={() => setEdit({ item: d })} />
+                    <IconBtn name="edit" label={`ویرایش ${d.title}`} onClick={() => open({ type: "dates", id: d.id })} />
                   </div>
                 </div>
               </div>
@@ -447,7 +441,7 @@ export function DatesList({ vehicleId, onOpenTemplates }: { vehicleId?: string |
               onEdit={() => {
                 const target = inspect;
                 setInspect(undefined);
-                setEdit({ item: target });
+                open({ type: "dates", id: target.id });
               }}
             />
           );

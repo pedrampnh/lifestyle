@@ -1,7 +1,8 @@
 "use client";
+import { searchKey } from "@/lib/validators";
 import { useMemo, useState } from "react";
 import { addItem, removeItem, updateItem, useData, type Note } from "@/lib/store";
-import { formatJalali } from "@/lib/jalali";
+import { formatJalali, localDateOf } from "@/lib/jalali";
 import { Btn, Empty, Fab, Field, Form, Icon, Modal, PageHeader, confirmDelete, inputCls, toast } from "../ui";
 import { LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
 import { G_EXTRA, cleanDetails, extraLegacyToMap, getTemplateMeta, hydrateTemplateData, validateTemplateDetails } from "@/lib/item-fields";
@@ -17,15 +18,16 @@ const COLORS: Record<string, string> = {
 const DOT: Record<string, string> = { default: "bg-slate-300", yellow: "bg-amber-400", green: "bg-emerald-400", blue: "bg-sky-400", pink: "bg-pink-400", purple: "bg-violet-400" };
 const COLOR_LABEL: Record<string, string> = { default: "پیش‌فرض", yellow: "زرد", green: "سبز", blue: "آبی", pink: "صورتی", purple: "بنفش" };
 
-function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void }) {
+export function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void }) {
   const [f, setF] = useState({ title: initial?.title ?? "", body: initial?.body ?? "", color: initial?.color ?? "default", pinned: initial?.pinned ?? false });
   const hydrated = useMemo(
-    () => hydrateTemplateData(initial?.title, initial?.details),
+    () => hydrateTemplateData(initial?.templateTitle ?? initial?.title, initial?.details),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
-  const meta = getTemplateMeta(f.title);
+  const schema = initial?.templateTitle ?? f.title;
+  const meta = getTemplateMeta(schema);
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const bodyField = (
     <Field label="متن یادداشت">
@@ -35,12 +37,13 @@ function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void })
   return (
     <Form
       onSubmit={() => {
-        if (!f.title.trim() && !f.body.trim()) return;
-        const detailsError = validateTemplateDetails(f.title, details);
+        if (!f.title.trim() && !f.body.trim()) return toast("عنوان یا متن یادداشت را بنویس.");
+        const detailsError = validateTemplateDetails(schema, details);
         if (detailsError) return toast(detailsError);
-        const data = { ...f, updatedAt: new Date().toISOString(), details: cleanDetails(details, preservedUnknown) };
+        const data = { ...f, title: f.title.trim(), templateTitle: meta.matched ? schema : undefined, updatedAt: new Date().toISOString(), details: cleanDetails(details, preservedUnknown) };
         if (initial) updateItem("notes", initial.id, data);
         else addItem("notes", data);
+        toast("یادداشت ذخیره شد.");
         onClose();
       }}
       extra={
@@ -60,7 +63,7 @@ function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void })
       }
     >
       <Field label="عنوان">
-        <input autoFocus className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <input data-autofocus className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
       </Field>
       {meta.matched ? (
         <UnifiedTemplateFields
@@ -73,13 +76,13 @@ function NoteForm({ initial, onClose }: { initial?: Note; onClose: () => void })
         bodyField
       )}
       <LegacyExtraFields entries={hydrated.extraLegacy} />
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex gap-2">
           {Object.keys(COLORS).map((c) => (
-            <button type="button" key={c} aria-label={`رنگ ${COLOR_LABEL[c] ?? c}`} aria-pressed={f.color === c} onClick={() => setF({ ...f, color: c })} className={`h-7 w-7 rounded-full ${DOT[c]} ${f.color === c ? "ring-2 ring-brand ring-offset-2 ring-offset-surface" : ""}`} />
+            <button type="button" key={c} aria-label={`رنگ ${COLOR_LABEL[c] ?? c}`} aria-pressed={f.color === c} onClick={() => setF({ ...f, color: c })} className={`h-8 w-8 rounded-full ${DOT[c]} ${f.color === c ? "ring-2 ring-brand ring-offset-2 ring-offset-surface" : ""}`} />
           ))}
         </div>
-        <button type="button" onClick={() => setF({ ...f, pinned: !f.pinned })} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs ${f.pinned ? "bg-brand-soft text-brand" : "bg-surface2 text-muted"}`}>
+        <button type="button" aria-pressed={f.pinned} onClick={() => setF({ ...f, pinned: !f.pinned })} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs ${f.pinned ? "bg-brand-soft text-brand" : "bg-surface2 text-muted"}`}>
           <Icon name="pin" className="h-4 w-4" /> سنجاق
         </button>
       </div>
@@ -94,18 +97,18 @@ export default function Notes() {
   const list = useMemo(
     () =>
       notes
-        .filter((n) => !q.trim() || (n.title + n.body).includes(q.trim()))
+        .filter((n) => !q.trim() || searchKey(n.title + n.body).includes(searchKey(q)))
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt)),
     [notes, q],
   );
   return (
     <div>
-      <PageHeader title="یادداشت‌ها" sub="ایده‌ها، شماره‌ها، رمزهای غیرمهم و هر چیزی که نباید یادت برود" />
+      <PageHeader title="یادداشت‌ها" sub="ایده‌ها و نکته‌هایت را بنویس و موارد مهم را سنجاق کن." />
       <div className="relative mb-3">
         <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         <input aria-label="جستجو در یادداشت‌ها" className={`${inputCls} !pr-9`} placeholder="جستجو در یادداشت‌ها…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div className="columns-2 gap-3 md:columns-3">
+      <div className="columns-1 gap-3 min-[360px]:columns-2 md:columns-3">
         {list.map((n) => (
           <button key={n.id} onClick={() => setEdit(n)} className={`mb-3 block w-full break-inside-avoid rounded-2xl border p-3 text-right ${COLORS[n.color] ?? COLORS.default}`}>
             <span className="flex items-start justify-between gap-1">
@@ -113,13 +116,13 @@ export default function Notes() {
               {n.pinned && <Icon name="pin" className="h-3.5 w-3.5 shrink-0 opacity-60" />}
             </span>
             <span className="mt-1 block line-clamp-6 whitespace-pre-wrap text-xs leading-6 opacity-80">{n.body}</span>
-            <span className="mt-2 block text-[10px] opacity-50">{formatJalali(n.updatedAt.slice(0, 10))}</span>
+            <span className="mt-2 block text-xs opacity-80">{formatJalali(localDateOf(n.updatedAt))}</span>
           </button>
         ))}
       </div>
       {!list.length && (
         <Empty
-          emoji="📝"
+          icon="note"
           title={q.trim() ? "یادداشتی با این عبارت پیدا نشد" : "یادداشتی نیست"}
           hint={q.trim() ? "عبارت دیگری را امتحان کن یا جستجو را پاک کن." : "اولین ایده یا یادداشتت را اینجا بنویس."}
           action={<Btn onClick={() => setEdit(null)}>یادداشت جدید</Btn>}

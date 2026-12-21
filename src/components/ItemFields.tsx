@@ -14,7 +14,7 @@ import {
   type ItemDetails,
   type ItemField,
 } from "@/lib/item-fields";
-import { validationError, type ValidationKind } from "@/lib/validators";
+import { toLatinDigits, validationError, type ValidationKind } from "@/lib/validators";
 
 /** خط جداکنندهٔ گروه در فرم‌های یکپارچه (هم‌راستا با استایل موجود اپ، بدون باکس اضافه) */
 export function GroupHeading({ title }: { title: string }) {
@@ -131,7 +131,7 @@ export function ItemFieldControl({
   if (field.kind === "number") {
     return (
       <NumInput
-        value={value ? Number(value) : undefined}
+        value={value ? Number(toLatinDigits(value).replace(/[,٬]/g, "")) : undefined}
         onChange={(n) => set(n === undefined ? "" : String(n))}
         suffix={field.suffix}
         money={field.suffix === "تومان"}
@@ -254,11 +254,13 @@ export function ItemFieldControl({
         placeholder={field.placeholder}
         dir={field.dir}
         inputMode={field.inputMode}
+        aria-required={field.required}
+        aria-invalid={!!err && touched}
         maxLength={field.kind === "vin" ? 17 : field.key === "last4" ? 4 : undefined}
         onChange={(e) => set(e.target.value)}
         onBlur={() => setTouched(true)}
       />
-      {err && touched && <p className="mt-1 text-[11px] leading-5 text-red-500">{err}</p>}
+      {err && touched && <p role="alert" className="mt-1 text-xs leading-5 text-red-700 dark:text-red-300">{err}</p>}
     </div>
   );
 }

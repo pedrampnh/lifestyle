@@ -1,14 +1,17 @@
 "use client";
 import { useEffect, useState, type ComponentType } from "react";
-import { getState, initStore, useReady, useStore } from "@/lib/store";
+import { getState, initStore, useReady, useSaveStatus, useStore } from "@/lib/store";
 import { computeAlerts } from "@/lib/alerts";
 import { fa, todayISO } from "@/lib/jalali";
-import { goBack } from "@/lib/nav";
 import { registerSW, showNotification, usePwa } from "@/lib/pwa";
 import { LEGACY_ROUTE_ALIASES, ROUTE_META, type NavPath } from "@/lib/config";
 import { AREAS } from "@/lib/areas";
 import { Drawer, Icon, ToastHost } from "./ui";
 import { Navigation } from "./Navigation";
+import { AppBar, Brand, search } from "./AppBar";
+import { StoreNotice } from "./StoreNotice";
+import { EditorContext, type EditorTarget } from "./editor-context";
+import { WorkspaceEditor } from "./WorkspaceEditor";
 import AreasHub from "./views/AreasHub";
 import AreaView from "./views/AreaView";
 import Tasks from "./views/Tasks";
@@ -22,8 +25,6 @@ import Kanban from "./views/Kanban";
 import Calendar from "./views/Calendar";
 import Templates from "./views/Templates";
 import Search from "./views/Search";
-
-const BASE = "";
 
 type Route = { path: NavPath; label: string; icon: string; C: ComponentType };
 /* هر بخش زندگی یک مسیر مستقل دارد (مثل #/area/garage) و بعد از خانه در ناوبری می‌آید */
@@ -74,11 +75,14 @@ function useRoute() {
 }
 
 function useTheme() {
-  const theme = useStore((s) => s.settings.theme);
+  const theme = useStore((s) => s.ready ? s.settings.theme : null);
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   useEffect(() => {
+    if (!theme) return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const dark = theme === "dark" || (theme === "system" && mq.matches);
+      setDark(dark);
       document.documentElement.classList.toggle("dark", dark);
       document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0d0f1f" : "#5457e0");
     };
@@ -93,9 +97,10 @@ function useTheme() {
       else mq.removeListener(apply);
     };
   }, [theme]);
+  return dark;
 }
 
-function useNotifier() {
+function useNotifier(day: string) {
   const notify = useStore((s) => s.settings.notify);
   const ready = useReady();
   useEffect(() => {
@@ -109,157 +114,130 @@ function useNotifier() {
         if (localStorage.getItem("zy-notified") === sig) return;
         localStorage.setItem("zy-notified", sig);
       } catch {}
-      showNotification(`زندگی‌یار · ${fa(alerts.length)} مورد نیاز به توجه`, alerts.slice(0, 3).map((a) => `${a.emoji} ${a.title}`).join("\n"));
+      showNotification(`زندگی‌یار · ${fa(alerts.length)} مورد نیاز به توجه`, "برای بررسی کارها و سررسیدها، زندگی‌یار را باز کن.");
     };
     check();
     const id = setInterval(check, 30 * 60 * 1000);
     return () => clearInterval(id);
-  }, [ready, notify]);
+  }, [ready, notify, day]);
 }
 
-const HEADER_BTN = "grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink transition hover:bg-surface2 active:scale-95";
+function useLocalDay() {
+  const [day, setDay] = useState(() => todayISO());
+  useEffect(() => {
+    let timer: number;
+    const sync = () => {
+      setDay(todayISO());
+      clearTimeout(timer);
+      const tomorrow = new Date();
+      tomorrow.setHours(24, 0, 0, 50);
+      timer = window.setTimeout(sync, tomorrow.getTime() - Date.now());
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("pageshow", sync);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("pageshow", sync);
+    };
+  }, []);
+  return day;
+}
+
+const SHORT_LABELS: Record<string, string> = {
+  "/area/home": "منزل", "/area/finance": "مالی", "/area/work": "شغل", "/area/learning": "یادگیری",
+  "/area/health": "سلامت", "/area/family": "خانواده", "/area/personal": "شخصی",
+};
 
 export default function App() {
   const ready = useReady();
+  const storage = useSaveStatus();
   const { path, nav } = useRoute();
-  const { online, canInstall, install } = usePwa();
-  // منوی کشویی موبایل: شمارهٔ ناوبریِ لحظهٔ باز شدن نگه داشته می‌شود؛
-  // پس با هر تغییر صفحه (حتی دکمهٔ بازگشت خودِ گوشی) منو خودبه‌خود بسته است.
+  const { online, install, canInstall } = usePwa();
   const [menuNav, setMenuNav] = useState<number | null>(null);
+  const [collapsed, setCollapsed] = useState(() => matchMedia("(max-width: 1023px)").matches);
+  const [dialog, setDialog] = useState<{ nav: number; target: EditorTarget }>();
   const menu = menuNav === nav;
-  const openMenu = () => setMenuNav(nav);
   const closeMenu = () => setMenuNav(null);
-  useTheme();
-  useNotifier();
+  const dark = useTheme();
+  const day = useLocalDay();
+  useNotifier(day);
 
   useEffect(() => {
     void initStore();
     void registerSW();
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.code !== "KeyK") return;
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      search();
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
   }, []);
 
-  const route = ROUTES.find((r) => r.path === path) ?? ROUTES[0];
+  const route = ROUTES.find(r => r.path === path) ?? ROUTES[0];
   const View = route.C;
-  const isHome = route.path === "/";
-  // سلکتور فقط عدد هشدارها را می‌گیرد؛ تغییرات بی‌ربط رندر مجدد App را نمی‌سازد
-  const alertCount = useStore((s) => (s.ready ? computeAlerts(s).length : 0));
-  const bottomNav = useStore((s) => s.settings.bottomNav);
-  const areaOrder = useStore((s) => s.settings.areaOrder);
-  const bottomItems = bottomNav.map((p) => ROUTES.find((r) => r.path === p)).filter((r): r is Route => !!r);
-  const bottomCols = Math.max(2, Math.min(6, bottomItems.length));
+  const alertCount = useStore(s => s.ready ? computeAlerts(s, day).length : 0);
+  const areaOrder = useStore(s => s.settings.areaOrder);
+  const bottom = useStore(s => s.settings.bottomNav);
+  const bottomItems = bottom.map(p => ROUTES.find(r => r.path === p)).filter((r): r is Route => !!r);
+  useEffect(() => {
+    document.title = `${route.label} | زندگی‌یار`;
+    if (!nav || !ready) return;
+    const frame = requestAnimationFrame(() => {
+      const main = document.getElementById("main");
+      if (!main?.contains(document.activeElement) && !document.querySelector('[role="dialog"]')) main?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [route.label, nav, ready]);
 
-  if (!ready) {
-    return (
-      <div className="grid min-h-dvh place-items-center">
-        <div className="text-center">
-          <div className="mx-auto grid h-16 w-16 animate-pulse place-items-center rounded-2xl bg-brand text-3xl text-brand-ink">✓</div>
-          <div className="mt-3 text-sm text-muted">در حال بارگذاری…</div>
-        </div>
-      </div>
-    );
-  }
+  if (storage === "invalid" || storage === "recovery") return <main className="mx-auto max-w-xl p-6 pt-24"><Brand /><StoreNotice /><ToastHost /></main>;
+  if (!ready) return <div className="grid min-h-dvh place-items-center" role="status"><div><Brand /><p className="mt-3 text-center text-sm text-muted">در حال بارگذاری…</p></div></div>;
 
+  const installButton = canInstall && <button type="button" onClick={install} className="side-link" aria-label="نصب برنامه"><Icon name="download" /><span>نصب برنامه</span></button>;
   return (
-    <div className="min-h-dvh">
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:right-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-brand focus:px-4 focus:py-2 focus:text-sm focus:text-brand-ink"
-      >
-        رفتن به محتوای اصلی
-      </a>
-
-      {/* سایدبار دسکتاپ */}
-      <aside className="fixed inset-y-0 right-0 z-30 hidden w-64 flex-col border-l border-line bg-surface p-4 md:flex">
-        <div className="mb-6 flex items-center gap-3 px-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`${BASE}/icons/icon-192.png`} alt="" className="h-10 w-10 rounded-xl" />
-          <div>
-            <div className="font-extrabold">زندگی‌یار</div>
-            <div className="text-[11px] text-muted">مدیریت کارهای شخصی</div>
+    <EditorContext.Provider value={target => setDialog({ target, nav })}>
+      <div className={`workspace${collapsed ? " compact" : ""}`}>
+        <a href="#main" className="skip-link" onClick={event => {
+          event.preventDefault();
+          document.getElementById("main")?.focus();
+        }}>رفتن به محتوای اصلی</a>
+        <aside className="sidebar">
+          <div className="side-header">
+            <Brand />
+            <button type="button" className="side-toggle" title={collapsed ? "گسترش منو" : "جمع کردن منو"} aria-label={collapsed ? "گسترش منو" : "جمع کردن منو"}
+              aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><Icon name="panel" /></button>
           </div>
+          <nav aria-label="بخش‌های برنامه" className="side-scroll">
+            <Navigation current={path} areaOrder={areaOrder} onExpand={collapsed ? () => setCollapsed(false) : undefined} />
+            {installButton}
+          </nav>
+        </aside>
+        <div className="canvas">
+          <AppBar path={path} alertCount={alertCount} dark={dark} menu={menu} openMenu={() => setMenuNav(nav)} />
+          {!online && <p className="mb-3 text-center text-sm text-muted" role="status">آفلاین هستی. می‌توانی با داده‌های این دستگاه کار کنی.</p>}
+          <StoreNotice />
+          <main id="main" tabIndex={-1} className="outline-none">
+            <div className={`anim-fade ${path === "/" ? "" : "inner-page"}`} key={path}>
+              <View />
+            </div>
+          </main>
         </div>
-        <nav aria-label="بخش‌های برنامه" className="flex-1 overflow-y-auto">
-          <Navigation current={path} alertCount={alertCount} areaOrder={areaOrder} />
+        <nav aria-label="ناوبری پایین" className="mobile-nav" style={{ gridTemplateColumns: `repeat(${bottomItems.length}, minmax(0,1fr))` }}>
+          {bottomItems.map(r => <a key={r.path} href={`#${r.path}`} aria-current={path === r.path ? "page" : undefined} aria-label={r.label}>
+            <Icon name={r.icon} className="size-[22px]" />
+            <span>{SHORT_LABELS[r.path] ?? r.label}</span>
+          </a>)}
         </nav>
-        {canInstall && (
-          <button onClick={install} className="mt-3 rounded-xl bg-brand px-3 py-2.5 text-sm font-medium text-brand-ink">
-            📲 نصب برنامه
-          </button>
-        )}
-        {/* وضعیت اتصال فقط وقتی نشان داده می‌شود که واقعاً خبری باشد (آفلاین) */}
-        {!online && <div className="mt-3 rounded-xl bg-amber-500/15 px-3 py-2 text-center text-xs text-amber-700 dark:text-amber-400">🟠 حالت آفلاین</div>}
-      </aside>
-
-      {/* نوار بالای موبایل: منو همیشه هست؛ بازگشت در صفحات داخلی جای ذره‌بین را می‌گیرد */}
-      <header className="safe-t sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur md:hidden">
-        <div className="flex h-12 items-center justify-between gap-2 px-2">
-          <div className="flex min-w-0 items-center gap-0.5">
-            <button onClick={openMenu} aria-label="باز کردن منو" aria-expanded={menu} aria-controls="app-drawer" className={HEADER_BTN}>
-              <Icon name="menu" className="h-[22px] w-[22px]" />
-            </button>
-            {isHome ? (
-              <div className="flex min-w-0 items-center gap-2 pr-1 font-extrabold">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={`${BASE}/icons/icon-192.png`} alt="" className="h-7 w-7 shrink-0 rounded-lg" />
-                <span className="truncate">زندگی‌یار</span>
-              </div>
-            ) : (
-              <h1 className="truncate pr-1 font-extrabold">{route.label}</h1>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {isHome ? (
-              <a href="#/search" aria-label="جستجو" className="grid h-10 w-10 place-items-center rounded-xl text-muted transition hover:bg-surface2 hover:text-ink">
-                <Icon name="search" className="h-5 w-5" />
-              </a>
-            ) : route.path !== "/search" ? (
-              <button onClick={goBack} aria-label="بازگشت به صفحهٔ قبل" className={HEADER_BTN}>
-                <Icon name="back" className="h-[22px] w-[22px]" />
-              </button>
-            ) : null}
-            {!online && <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-400">آفلاین</span>}
-            {canInstall && (
-              <button onClick={install} className="rounded-full bg-brand px-3 py-1 text-[11px] font-medium text-brand-ink">
-                نصب
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main id="main" className="mx-auto max-w-3xl px-4 pb-36 pt-4 md:mr-64 md:max-w-none md:px-8 md:pb-16 md:pt-8">
-        <div className="mx-auto max-w-3xl anim-fade" key={route.path}>
-          <View />
-        </div>
-      </main>
-
-      {/* نوار پایین موبایل: میان‌برهای قابل شخصی‌سازی از تنظیمات */}
-      <nav aria-label="ناوبری پایین" className="safe-b fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 backdrop-blur md:hidden">
-        <div className="grid" style={{ gridTemplateColumns: `repeat(${bottomCols}, minmax(0, 1fr))` }}>
-          {bottomItems.map((r) => {
-            const on = path === r.path;
-            return (
-              <a
-                key={r.path}
-                href={`#${r.path}`}
-                aria-current={on ? "page" : undefined}
-                className={`relative flex flex-col items-center gap-0.5 py-2 text-[10.5px] ${on ? "text-brand" : "text-muted"}`}
-              >
-                <span className={`grid h-7 w-10 place-items-center rounded-full transition ${on ? "bg-brand-soft" : ""}`}>
-                  <Icon name={r.icon} className="h-5 w-5" />
-                </span>
-                <span className="truncate max-w-full px-1">{r.label}</span>
-                {r.path === "/" && alertCount > 0 && <span className="absolute right-[calc(50%-18px)] top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[9px] text-white">{fa(alertCount)}</span>}
-              </a>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* منوی کشویی موبایل: همان گروه‌بندی و ترتیب سایدبار دسکتاپ */}
-      <Drawer id="app-drawer" open={menu} onClose={closeMenu} title="زندگی‌یار · بخش‌های زندگی">
-        <Navigation current={path} onNavigate={closeMenu} alertCount={alertCount} areaOrder={areaOrder} />
-      </Drawer>
-      <ToastHost />
-    </div>
+        <Drawer id="app-drawer" open={menu} onClose={closeMenu} title="زندگی‌یار" footer={installButton}>
+          <Navigation current={path} onNavigate={closeMenu} areaOrder={areaOrder} />
+        </Drawer>
+        {dialog?.nav === nav && <WorkspaceEditor target={dialog.target} onClose={() => setDialog(undefined)} />}
+        <ToastHost />
+      </div>
+    </EditorContext.Provider>
   );
 }
+

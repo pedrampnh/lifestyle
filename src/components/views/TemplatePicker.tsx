@@ -5,6 +5,7 @@ import { GARAGE_REPAIR_GROUPS, type Area, type AreaTemplate, type AreaTemplateIt
 import { isLicenseTitle, NEW_LICENSE_VALIDITY_YEARS } from "@/lib/date-rules";
 import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
+import { searchKey } from "@/lib/validators";
 import { Badge, Btn, DateInput, Field, Icon, NumInput, PhotoField, Segmented, inputCls, money, toast } from "../ui";
 import { BankCardForm } from "./BankCards";
 import { UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
@@ -68,11 +69,13 @@ type Override = {
   intervalKm?: number;
   /* کار */
   due?: string;
+  time?: string;
   priority?: Priority;
   repeat?: Repeat;
   /* خرید */
   qty?: number;
   price?: number;
+  store?: string;
   need?: boolean;
   /* یادداشت */
   body?: string;
@@ -93,12 +96,14 @@ export default function TemplatePicker({
   preferredVehicleId,
   onClose,
   onManual,
+  onAdded,
 }: {
   area: Area;
   initialTemplateId?: string;
   preferredVehicleId?: string;
   onClose: () => void;
-  onManual?: () => void;
+  onManual?: (templateId: string, vehicleId?: string) => void;
+  onAdded?: (templateId: string) => void;
 }) {
   const [templateId, setTemplateId] = useState(initialTemplateId ?? area.templates[0]?.id ?? "");
   const [query, setQuery] = useState("");
@@ -129,34 +134,33 @@ export default function TemplatePicker({
         )}
       </div>
       {area.templates.length > 1 && (
-        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="tablist" aria-label="موارد این بخش">
+        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 py-1" role="group" aria-label="موارد این بخش">
           {area.templates.map((t) => {
             const on = t.id === template.id && !q;
             return (
               <button
                 key={t.id}
                 type="button"
-                role="tab"
-                aria-selected={on}
+                aria-pressed={on}
                 onClick={() => {
                   setTemplateId(t.id);
                   setQuery("");
                 }}
-                className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${on ? "border-brand bg-brand-soft text-brand" : "border-line text-muted hover:border-brand/50"}`}
+                className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium transition ${on ? "border-brand bg-brand-soft text-brand" : "border-line text-muted hover:border-brand/50"}`}
               >
-                <span>{t.emoji}</span>
                 <span>{t.title}</span>
               </button>
             );
           })}
         </div>
       )}
-      <TemplateItemsEditor key={template.id} area={area} template={template} query={q} preferredVehicleId={preferredVehicleId} onClose={onClose} onManual={onManual} />
+      <TemplateItemsEditor area={area} template={template} query={q} preferredVehicleId={preferredVehicleId} onClose={onClose}
+        onAdded={onAdded} onManual={onManual && template.id !== "finance-cards" ? id => onManual(template.id, id) : undefined} />
     </div>
   );
 }
 
-function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClose, onManual }: { area: Area; template: AreaTemplate; query: string; preferredVehicleId?: string; onClose: () => void; onManual?: () => void }) {
+function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClose, onManual, onAdded }: { area: Area; template: AreaTemplate; query: string; preferredVehicleId?: string; onClose: () => void; onManual?: (vehicleId?: string) => void; onAdded?: (templateId: string) => void }) {
   const data = useStore((s) => s);
   const today = todayISO();
   const isGarage = area.id === "garage";
@@ -209,11 +213,6 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
     if (it.type === "repair" || isRepeatableTemplateTitle(it.title)) return false;
     return existingCountOf(it, vehId) > 0;
   };
-  const unused = (it: AreaTemplateItem, vehId: string) => {
-    void it; void vehId; return false;
-  };
-  void unused;
-  /* end isAlreadyAdded */
 
   // هیچ موردی به‌صورت پیش‌فرض انتخاب نمی‌شود؛ کاربر خودش انتخاب می‌کند.
   const [selected, setSelected] = useState<string[]>([]);
@@ -225,23 +224,19 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   const patch = (key: string, p: Override) => setOverrides((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), ...p } }));
 
   /* با خالی بودن جستجو فقط موارد تب فعلی، وگرنه همهٔ موارد این بخش نمایش داده می‌شوند */
-  const entries = useMemo<Entry[]>(() => {
-    if (!query) return template.items.map((it) => ({ tab: template, it }));
-    const needle = query.toLowerCase();
-    return area.templates.flatMap((t) =>
-      t.items
-        .filter((it) => `${it.title} ${"emoji" in it ? it.emoji : ""}`.toLowerCase().includes(needle))
-        .map((it) => ({ tab: t, it })),
-    );
-  }, [query, template, area.templates]);
+  const all = useMemo<Entry[]>(() => area.templates.flatMap(tab => tab.items.map(it => ({ tab, it }))), [area]);
+  const needle = searchKey(query);
+  const entries = all.filter(({ tab, it }) => needle ? searchKey(it.title).includes(needle) : tab === template);
 
   /* مواردی که قبلاً ثبت شده‌اند در فهرست انتخاب‌شده نمایش داده می‌شوند و دوباره افزوده نمی‌شوند.
    * تکرار تعمیرات از روی آیکون همان ردیف در فهرست تعمیرات انجام می‌شود. */
   const isLocked = (it: AreaTemplateItem) => isAlreadyAdded(it, vehicleId);
-  const selectableKeys = useMemo(() => entries.filter((e) => !isLocked(e.it)).map((e) => itemKey(e.tab.id, e.it)), [entries, vehicleId, data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedCount = selected.filter((k) => selectableKeys.includes(k)).length;
-  const allSelected = selectableKeys.length > 0 && selectedCount === selectableKeys.length;
-  const hasVehicleBound = isGarage && template.items.some((x) => x.type === "periodic" || x.type === "date" || x.type === "repair");
+  const selectableKeys = entries.filter(e => !isLocked(e.it)).map(e => itemKey(e.tab.id, e.it));
+  const chosen = all.filter(e => selected.includes(itemKey(e.tab.id, e.it)) && !isLocked(e.it));
+  const selectedCount = chosen.length;
+  const visibleCount = selectableKeys.filter(key => selected.includes(key)).length;
+  const allSelected = selectableKeys.length > 0 && visibleCount === selectableKeys.length;
+  const hasVehicleBound = isGarage && [...entries, ...chosen].some(({ it }) => ["periodic", "date", "repair"].includes(it.type));
 
   const toggle = (key: string) => {
     setSelected((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]));
@@ -253,15 +248,18 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   };
 
   const apply = () => {
-    const chosen = entries.filter((e) => selected.includes(itemKey(e.tab.id, e.it)) && !isLocked(e.it));
     if (!chosen.length) return toast("موردی برای افزودن انتخاب نشده است");
+    if (isGarage && !vehicle && chosen.some(e => e.it.type === "periodic")) return toast("ابتدا خودرو را برای سرویس انتخاب کن.");
     const now = new Date().toISOString();
     const map: Record<string, string> = {};
-    let skippedForVehicle = 0;
     for (const { it, tab } of chosen) {
       const o = ovOf(itemKey(tab.id, it));
       const pickedTitle = (o.title ?? it.title).trim() || it.title;
-      const detailsError = validateTemplateDetails(it.title, o.details, { amount: o.amount ?? (it.type === "date" ? it.amount : undefined), date: o.date ?? today, cost: o.cost, price: o.price }, { skipUnedited: true });
+      if (it.type === "shop" && (o.qty === 0 || !Number.isSafeInteger((o.qty ?? 1) * (o.price ?? 0)))) return toast(`تعداد یا مبلغ «${pickedTitle}» معتبر نیست.`);
+      if (it.type === "periodic" && !(o.intervalDays ?? it.intervalDays) && !(o.intervalKm ?? it.intervalKm)) return toast(`دورهٔ «${pickedTitle}» را مشخص کن.`);
+      if (it.type === "periodic" && o.lastDate && o.lastDate > today) return toast(`آخرین سرویس «${pickedTitle}» نمی‌تواند در آینده باشد.`);
+      if (vehicle && o.lastKm !== undefined && o.lastKm > vehicle.odometer) return toast(`کارکرد «${pickedTitle}» از کارکرد خودرو بیشتر است.`);
+      const detailsError = validateTemplateDetails(it.title, o.details, { amount: o.amount ?? (it.type === "date" ? it.amount : undefined), date: o.date ?? today, due: o.due, cost: o.cost, price: o.price, place: o.place }, { skipUnedited: true });
       if (detailsError) return toast(`«${pickedTitle}»: ${detailsError}`);
     }
     for (const { it, tab } of chosen) {
@@ -276,7 +274,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             category: area.taskCategory,
             done: false,
             repeat: o.repeat ?? it.repeat ?? "none",
-            due: o.due,
+            due: o.due ?? (o.time || (o.repeat ?? it.repeat ?? "none") !== "none" ? today : undefined),
+            time: o.time || undefined,
             subtasks: [],
             areaTab: tab.id,
             templateTitle: it.title,
@@ -289,9 +288,9 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             date: o.date ?? today,
             category: it.category,
             photo: o.photo,
-            repeatYearly: isLicenseTitle(title) ? false : o.repeatYearly ?? !!it.repeatYearly,
-            validityYears: isLicenseTitle(title) ? o.validityYears ?? it.validityYears ?? NEW_LICENSE_VALIDITY_YEARS : undefined,
-            amount: getTemplateMeta(title, it.category).showAmount ? o.amount ?? it.amount : undefined,
+            repeatYearly: isLicenseTitle(it.title) ? false : o.repeatYearly ?? !!it.repeatYearly,
+            validityYears: isLicenseTitle(it.title) ? o.validityYears ?? it.validityYears ?? NEW_LICENSE_VALIDITY_YEARS : undefined,
+            amount: getTemplateMeta(it.title, it.category).showAmount ? o.amount ?? it.amount : undefined,
             vehicleId: vehicle ? vehicle.id : undefined,
             areaTab: tab.id,
             templateTitle: it.title,
@@ -300,10 +299,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
           break;
         case "periodic":
           if (isGarage) {
-            if (!vehicle) {
-              skippedForVehicle++;
-              break;
-            }
+            if (!vehicle) break;
             id = addItem("periodic", {
               vehicleId: vehicle.id,
               title,
@@ -336,6 +332,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             title,
             qty: o.qty ?? 1,
             price: o.price,
+            store: o.store?.trim() || undefined,
             priority: o.priority ?? it.priority ?? 2,
             kind: (o.need ?? !!it.need) ? "need" : "wish",
             bought: false,
@@ -380,11 +377,10 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
     }
     const added = Object.keys(map).length;
     if (added) setSettings({ areaOverrides: { ...getState().settings.areaOverrides, ...map } });
+    onAdded?.(chosen.every(e => e.tab.id === chosen[0].tab.id) ? chosen[0].tab.id : "all");
     onClose();
-    if (skippedForVehicle && !added) toast("سرویس‌های دوره‌ای خودرو فقط بعد از ثبت خودرو در گاراژ ساخته می‌شوند");
-    else if (skippedForVehicle) toast(`${fa(added)} مورد اضافه شد؛ سرویس‌های دوره‌ای پس از ثبت خودرو قابل افزودن‌اند`);
-    else if (vehicle && chosen.some((e) => e.it.type === "periodic" || e.it.type === "date" || e.it.type === "repair")) toast(`${fa(added)} مورد برای «${vehicleTitle(vehicle)}» اضافه شد ✅`);
-    else toast(`${fa(added)} مورد به «${area.label}» اضافه شد ✅`);
+    if (vehicle && chosen.some((e) => e.it.type === "periodic" || e.it.type === "date" || e.it.type === "repair")) toast(`${fa(added)} مورد برای «${vehicleTitle(vehicle)}» اضافه شد.`);
+    else toast(`${fa(added)} مورد به «${area.label}» اضافه شد.`);
   };
 
   /* خلاصهٔ یک‌خطی زیر هر مورد، با توجه به تنظیمات کاربر */
@@ -392,7 +388,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
     switch (it.type) {
       case "date": {
         const d = o.date ?? today;
-        const license = isLicenseTitle(o.title ?? it.title);
+        const license = isLicenseTitle(it.title);
         const yearly = license ? false : o.repeatYearly ?? !!it.repeatYearly;
         const validity = o.validityYears ?? it.validityYears ?? NEW_LICENSE_VALIDITY_YEARS;
         return `📅 ${formatJalali(d, { short: true })}${d === today ? " (امروز)" : ""}${yearly ? " · هر سال" : ""}${license ? ` · اعتبار ${fa(validity)} ساله` : ""}${o.amount ? ` · ${money(o.amount)} تومان` : ""}`;
@@ -406,7 +402,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
       }
       case "task": {
         const rep = o.repeat ?? it.repeat ?? "none";
-        return `کار${rep !== "none" ? ` · ${REPEAT_LABEL[rep]}` : ""}${o.due ? ` · مهلت: ${formatJalali(o.due, { short: true })}` : ""}`;
+        const due = o.due || (o.time || rep !== "none" ? today : undefined);
+        return ["کار", rep !== "none" && REPEAT_LABEL[rep], due && (due === today ? "امروز" : formatJalali(due, { short: true })), o.time && fa(o.time)].filter(Boolean).join(" · ");
       }
       case "shop":
         return `خرید · ${(o.need ?? !!it.need) ? "ضروری" : "آرزو"}${o.qty && o.qty > 1 ? ` · ${fa(o.qty)} عدد` : ""}${o.price ? ` · ${money(o.price)} تومان` : ""}`;
@@ -420,7 +417,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
     }
   };
 
-  if (newCardMode) {
+  if (newCardMode && template.id === "finance-cards" && !query) {
     return (
       <div className="space-y-3">
         <button
@@ -466,15 +463,17 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
       </>
       )}
 
-      {hasVehicleBound && (allowUnassigned ? data.vehicles.length > 0 : data.vehicles.length > 1) && (
+      {hasVehicleBound && data.vehicles.length > 0 && (
         <Field label="خودرو" hint={allowUnassigned ? "برای ثبت بدون اتصال به خودرو، گزینهٔ بدون خودرو را انتخاب کن." : undefined}>
           <select
             className={inputCls}
             value={vehicleId}
             onChange={(e) => {
               const next = e.target.value;
+              if (selectedCount && !window.confirm("با تغییر خودرو انتخاب‌ها و مقادیر این فرم پاک می‌شوند. ادامه می‌دهی؟")) return;
               setVehicleId(next);
               setSelected([]);
+              setOverrides({});
               setEditing(null);
             }}
           >
@@ -496,9 +495,9 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
       {selectableKeys.length > 0 ? (
         <div className="flex items-center justify-between text-xs">
           <span className="text-muted">
-            {fa(selectedCount)} از {fa(selectableKeys.length)} مورد انتخاب شده
+            {fa(visibleCount)} از {fa(selectableKeys.length)} مورد این فهرست
           </span>
-          <button type="button" onClick={() => setSelected(allSelected ? [] : selectableKeys)} className="font-semibold text-brand hover:underline">
+          <button type="button" onClick={() => setSelected(allSelected ? selected.filter(k => !selectableKeys.includes(k)) : [...new Set([...selected, ...selectableKeys])])} className="min-h-9 font-semibold text-brand hover:underline">
             {allSelected ? "لغو همه" : "انتخاب همه"}
           </button>
         </div>
@@ -553,6 +552,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
                   <button
                     type="button"
                     onClick={() => openEditor(key)}
+                    aria-label={`تنظیم ${it.title}`}
                     aria-expanded={isOpen}
                     title={it.type === "date" ? getTemplateMeta(it.title, it.category).coreDateLabel : "تنظیم جزئیات"}
                     className={`flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${isOpen || tuned ? "border-brand bg-surface text-brand" : "border-line bg-surface text-muted hover:text-brand"}`}
@@ -585,18 +585,27 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
         })}
       </div>
 
-      <Btn className="w-full" disabled={selectedCount === 0} onClick={apply}>
+      <div className="form-actions space-y-2">
+      {selectedCount > visibleCount && <p className="text-xs text-muted">{fa(selectedCount - visibleCount)} مورد هم بیرون از این فهرست انتخاب شده است. <button className="text-brand underline" type="button" onClick={() => setSelected([])}>لغو همه</button></p>}
+      <Btn className="w-full" disabled={selectedCount === 0} onClick={e => {
+        const invalid = e.currentTarget.closest('[role="dialog"]')?.querySelector<HTMLInputElement>('input:invalid');
+        if (invalid) return invalid.reportValidity();
+        apply();
+      }}>
         {selectedCount > 0 ? `افزودن ${fa(selectedCount)} مورد به «${area.label}»` : "مورد جدیدی انتخاب نشده"}
       </Btn>
       {onManual && (
         <button
           type="button"
-          onClick={onManual}
+          onClick={() => {
+            if (!selectedCount || window.confirm("به ثبت دستی بروی؟ انتخاب‌های ذخیره‌نشده کنار گذاشته می‌شوند.")) onManual(vehicleId);
+          }}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line px-3 py-2.5 text-xs font-semibold text-brand transition hover:border-brand"
         >
           <Icon name="plus" className="h-4 w-4" /> ثبت دستی مورد
         </button>
       )}
+      </div>
     </div>
   );
 }
@@ -604,8 +613,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
 /* ویرایشگر یکپارچهٔ هر الگو پیش از افزودن: تمام فیلدها مستقیماً زیر ۴ گروه منطقی بدون باکس یا عنوان اضافه */
 function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTemplateItem; o: Override; onPatch: (p: Override) => void; isGarage: boolean; vehicleOdometer?: number }) {
   const today = todayISO();
-  const effectiveTitle = o.title?.trim() || it.title;
-  const meta = getTemplateMeta(effectiveTitle, it.type === "date" ? it.category : undefined);
+  const meta = getTemplateMeta(it.title, it.type === "date" ? it.category : undefined);
   const setDetail = (dk: string, dv: string) => onPatch({ details: { ...(o.details ?? {}), [dk]: dv } });
   const titleField = (
     <Field label="عنوان">
@@ -632,11 +640,11 @@ function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTem
 
   switch (it.type) {
     case "date": {
-      const license = isLicenseTitle(effectiveTitle);
+      const license = isLicenseTitle(it.title);
       const validity = o.validityYears ?? it.validityYears ?? NEW_LICENSE_VALIDITY_YEARS;
       const coreDateNode = (
         <Field label={meta.coreDateLabel} hint={meta.coreDateHint}>
-          <DateInput value={o.date ?? today} onChange={(d) => onPatch({ date: d ?? today })} />
+          <DateInput yearRange={it.category === "birthday" ? "birth" : "default"} value={o.date ?? today} onChange={(d) => onPatch({ date: d ?? today })} />
         </Field>
       );
       const coreAmountNode = meta.showAmount ? (
@@ -747,13 +755,19 @@ function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTem
       return renderUnified(header, {}, extras);
     }
     case "task": {
+      const recurring = (o.repeat ?? it.repeat ?? "none") !== "none";
       const coreDueNode = (
-        <Field label={meta.coreDueLabel}>
-          <DateInput value={o.due} onChange={(d) => onPatch({ due: d })} clearable />
+        <Field label={meta.coreDueLabel} hint={recurring && !o.due ? "تکرار از امروز شروع می‌شود." : undefined}>
+          <DateInput value={o.due ?? (recurring || o.time ? today : undefined)} onChange={(d) => onPatch({ due: d })} clearable={!!o.due} />
         </Field>
       );
+      const timeField = meta.fields.find(f => f.bind === "coreTime");
+      const time = <Field label={timeField?.label ?? "ساعت (اختیاری)"}>
+        <input type="time" dir="ltr" className={inputCls} value={o.time ?? ""} onChange={e => onPatch({ time: e.target.value })} />
+      </Field>;
       const extras: GroupExtra[] = [
         ...(!meta.fields.some((f) => f.bind === "coreDue") ? [{ key: "core:coreDue", group: G_DATES, full: true, node: coreDueNode }] : []),
+        ...(meta.showTime && !timeField ? [{ key: "core:coreTime", group: G_DATES, node: time }] : []),
         {
           key: "core:priority",
           group: G_DATES,
@@ -770,21 +784,12 @@ function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTem
           full: true,
           node: (
             <Field label="تکرار">
-              <div className="flex flex-wrap gap-1.5">
-                {REPEATS.map((r) => {
-                  const cur = o.repeat ?? it.repeat ?? "none";
-                  return (
-                    <button key={r.v} type="button" onClick={() => onPatch({ repeat: r.v })} className={`rounded-full border px-3 py-1 text-xs ${cur === r.v ? "border-brand bg-brand-soft text-brand" : "border-line"}`}>
-                      {r.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <Segmented value={o.repeat ?? it.repeat ?? "none"} onChange={repeat => onPatch({ repeat })} options={REPEATS} />
             </Field>
           ),
         },
       ];
-      return renderUnified(titleField, { coreDue: coreDueNode }, extras);
+      return renderUnified(titleField, { coreDue: coreDueNode, coreTime: time }, extras);
     }
     case "habit": {
       const header = (
@@ -826,7 +831,8 @@ function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTem
           ),
         },
       ];
-      return renderUnified(titleField, { corePrice: corePriceNode }, extras);
+      const coreStore = <Field label="محل خرید"><input className={inputCls} value={o.store ?? ""} onChange={e => onPatch({ store: e.target.value })} /></Field>;
+      return renderUnified(titleField, { corePrice: corePriceNode, coreStore }, extras);
     }
     case "note": {
       const extras: GroupExtra[] = [

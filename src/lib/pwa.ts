@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 
-// basePath مثل /personal-life (از base در vite.config.ts خوانده می‌شود)
-const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+// vite-plugin-singlefile uses a relative production base. Resolve it against
+// the actual Pages directory, including when opened via index.html#/tasks.
+const base = new URL(import.meta.env.BASE_URL, document.baseURI);
+export const assetUrl = (path: string) => new URL(path, base).href;
 
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 
@@ -63,21 +65,9 @@ export function usePwa() {
 }
 
 export async function registerSW() {
-  if (!("serviceWorker" in navigator)) return;
+  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   try {
-    // scope باید دقیقاً روی پوشه‌ی اپ باشد (نه روت دامنه)
-    const reg = await navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: `${BASE}/` });
-    const ready = await navigator.serviceWorker.ready;
-
-    // همه‌ی فایل‌های همین اپ که صفحه تا الان لود کرده را برای حالت آفلاین کش کن
-    const urls = new Set<string>([`${BASE}/`]);
-    performance.getEntriesByType("resource").forEach((r) => {
-      const u = new URL(r.name);
-      if (u.origin === location.origin && u.pathname.startsWith(`${BASE}/`) && !u.pathname.startsWith(`${BASE}/api/`)) {
-        urls.add(u.pathname + u.search);
-      }
-    });
-    (ready.active ?? reg.active)?.postMessage({ type: "CACHE_URLS", urls: [...urls] });
+    await navigator.serviceWorker.register(assetUrl("sw.js"), { scope: base.pathname });
   } catch (err) {
     // دیگر خطا بی‌صدا نادیده گرفته نمی‌شود تا در کنسول دیده شود
     console.warn("[zendegi-yar] ثبت سرویس‌ورکر ناموفق بود:", err);
@@ -85,7 +75,7 @@ export async function registerSW() {
 }
 
 export async function showNotification(title: string, body: string) {
-  const icon = `${BASE}/icons/icon-192.png`;
+  const icon = assetUrl("icons/icon-192.png");
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg) {

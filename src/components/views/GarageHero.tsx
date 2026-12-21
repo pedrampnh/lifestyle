@@ -56,10 +56,10 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
   const hex = colorHex(v.color);
   const title = vehicleTitle(v);
   const hasPhoto = !!photoSrc && !failed;
-  const specs = [v.brand, v.model, v.year ? `مدل ${fa(v.year)}` : "", v.fuel].filter(Boolean) as string[];
+  const specs = [...new Set([v.brand, v.model, v.year ? `مدل ${fa(v.year)}` : "", v.fuel].filter(Boolean))];
 
   return (
-    <section className="relative isolate overflow-hidden rounded-[28px] bg-[#0d0f1f] text-white shadow-2xl shadow-black/30 ring-1 ring-white/10">
+    <section className="relative isolate overflow-hidden rounded-[20px] bg-[#14182e] text-white shadow-md shadow-black/10">
       <div className="relative h-72 w-full md:h-96">
         {/* نور رنگ خودرو پشت صحنه */}
         <div className="absolute -top-16 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full opacity-50 blur-3xl" style={{ background: hex }} aria-hidden />
@@ -77,7 +77,7 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
           </>
         ) : (
           <div className="absolute inset-0" style={{ background: `radial-gradient(circle at 50% 42%, ${hex}66 0%, #0d0f1f 70%)` }}>
-            <CarSilhouette color={hex} className="absolute left-1/2 top-[34%] w-[68%] max-w-lg -translate-x-1/2 drop-shadow-2xl" />
+            <CarSilhouette color={hex} className="absolute left-1/2 top-[18%] w-[68%] max-w-lg -translate-x-1/2 drop-shadow-xl" />
           </div>
         )}
 
@@ -96,60 +96,53 @@ export function GarageHero({ v, alertCount, onEdit, onPhoto }: Props) {
             <button
               type="button"
               onClick={onPhoto}
-              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium backdrop-blur-md transition hover:bg-white/25 active:scale-95"
+              className="flex min-h-10 items-center gap-1.5 rounded-xl bg-black/40 px-3 py-1.5 text-xs font-medium backdrop-blur-md transition hover:bg-white/25 active:scale-95"
             >
               <Icon name="camera" className="h-4 w-4" />
               {hasPhoto ? "تغییر عکس" : "افزودن عکس"}
             </button>
-            {!hasPhoto && <span className="rounded-full bg-black/30 px-2.5 py-1 text-[11px] text-white/80 backdrop-blur-md">عکسی ثبت نشده</span>}
           </div>
           <button
             type="button"
             onClick={onEdit}
             aria-label="ویرایش خودرو"
-            className="grid h-9 w-9 place-items-center rounded-full bg-white/15 backdrop-blur-md transition hover:bg-white/25 active:scale-95"
+            className="grid size-10 place-items-center rounded-xl bg-black/40 backdrop-blur-md transition hover:bg-white/25 active:scale-95"
           >
             <Icon name="edit" className="h-4 w-4" />
           </button>
         </div>
 
         {/* پایین کارت: مشخصات */}
-        <div className="absolute inset-x-0 bottom-0 p-5 md:p-7">
+        <div className="absolute inset-x-0 bottom-0 p-4 md:p-7">
           <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
               <div className="mb-1 flex items-center gap-2 text-[11px] text-white/70">
                 <span className="inline-block h-2.5 w-2.5 rounded-full ring-2 ring-white/40" style={{ background: hex }} />
-                {v.color || "بدون رنگ"}
+                <span className="truncate">{v.color || "بدون رنگ"}</span>
               </div>
-              <h1 className="truncate text-3xl font-black tracking-tight drop-shadow-[0_2px_12px_rgba(0,0,0,.6)] md:text-4xl">{title}</h1>
+              <h2 className="truncate text-xl font-extrabold drop-shadow-md md:text-3xl" title={title}>{title}</h2>
               {specs.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-                  {specs.map((s) => (
-                    <span key={s} className="rounded-md bg-white/15 px-2 py-0.5 backdrop-blur-sm">
-                      {s}
-                    </span>
-                  ))}
-                </div>
+                <div className="mt-1 truncate text-xs text-white/90">{specs.join(" · ")}</div>
               )}
             </div>
             {v.plate && (
-              <div className="shrink-0 rounded-md border-2 border-slate-800 bg-white px-2.5 py-1 text-center font-mono text-sm font-bold tracking-wider text-slate-900 shadow-lg">
+              <div className="max-w-[53%] shrink-0 truncate rounded-md border border-slate-800 bg-white px-2 py-1 text-center text-xs font-bold text-slate-900 shadow-lg">
                 {fa(v.plate)}
               </div>
             )}
           </div>
 
-          <div className="mt-4 flex items-end justify-between border-t border-white/15 pt-3">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3">
             <div>
-              <div className="text-[11px] text-white/60">کارکرد فعلی</div>
-              <div className="text-2xl font-extrabold tabular-nums">
-                {money(v.odometer)} <span className="text-sm font-normal text-white/70">km</span>
+              <div className="text-[11px] text-white/80">کارکرد فعلی</div>
+              <div className="text-lg font-extrabold tabular-nums md:text-2xl">
+                {money(v.odometer)} <span className="text-xs font-normal text-white/85">کیلومتر</span>
               </div>
             </div>
             {alertCount > 0 ? (
-              <span className="rounded-full bg-red-500/90 px-3 py-1 text-xs font-bold shadow-lg shadow-red-900/40">⚠️ {fa(alertCount)} مورد نیاز به توجه</span>
+              <span className="text-xs font-bold text-red-200">{fa(alertCount)} مورد نیاز به توجه</span>
             ) : (
-              <span className="rounded-full bg-emerald-500/90 px-3 py-1 text-xs font-bold shadow-lg shadow-emerald-900/40">✓ همه‌چیز سر موعد است</span>
+              <span className="text-xs font-bold text-emerald-200">سرویس فوری نداری</span>
             )}
           </div>
         </div>

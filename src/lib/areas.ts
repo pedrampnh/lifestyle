@@ -292,7 +292,7 @@ export const AREAS: Area[] = [
     path: "/area/work",
     label: "امور شغلی",
     emoji: "💼",
-    icon: "tasks",
+    icon: "work",
     tagline: "پروژه‌ها، جلسات، مهارت‌های حرفه‌ای و مدارک کاری",
     gradient: "from-slate-600 to-slate-900",
     taskCategory: "کار",
@@ -348,7 +348,7 @@ export const AREAS: Area[] = [
     path: "/area/personal",
     label: "امور شخصی",
     emoji: "🧍",
-    icon: "flame",
+    icon: "user",
     tagline: "روتین روزانه، سازماندهی زندگی و اهداف فردی",
     gradient: "from-fuchsia-500 to-purple-600",
     taskCategory: "شخصی",
@@ -415,7 +415,7 @@ export const AREAS: Area[] = [
     path: "/area/family",
     label: "خانواده و دوستان",
     emoji: "👨‍👩‍👧",
-    icon: "calendar",
+    icon: "users",
     tagline: "مناسبت‌ها، دیدارها، دوستان، برنامهٔ فرزندان و حیوان خانگی",
     gradient: "from-rose-500 to-pink-600",
     taskCategory: "خانواده",
@@ -496,7 +496,7 @@ export const AREAS: Area[] = [
     path: "/area/health",
     label: "سلامت و تندرستی",
     emoji: "💪",
-    icon: "flame",
+    icon: "health",
     tagline: "ورزش، تغذیه، خواب و معاینات دوره‌ای",
     gradient: "from-lime-500 to-green-600",
     taskCategory: "سلامت",
@@ -576,7 +576,7 @@ export const AREAS: Area[] = [
     path: "/area/learning",
     label: "یادگیری و رشد",
     emoji: "📚",
-    icon: "template",
+    icon: "book",
     tagline: "مهارت‌های تازه، کتاب‌خوانی و دوره‌ها",
     gradient: "from-amber-500 to-orange-600",
     taskCategory: "یادگیری",
@@ -834,6 +834,8 @@ type AreaItemLike = { id: string; category?: string; vehicleId?: string | null; 
 export function areaOfItem(collection: AreaCollection, item: AreaItemLike, overrides: Record<string, string> = {}): AreaId {
   const forced = overrides[item.id];
   if (isAreaId(forced)) return forced;
+  const tab = item.areaTab && AREAS.find(a => a.templates.some(t => t.id === item.areaTab))?.id;
+  if (tab && !item.vehicleId && !item.cardId) return tab;
   switch (collection) {
     case "vehicles":
     case "logs":
@@ -847,14 +849,11 @@ export function areaOfItem(collection: AreaCollection, item: AreaItemLike, overr
     case "dates": {
       if (item.vehicleId) return "garage";
       if (item.cardId) return "finance";
-      const fromTab = item.areaTab ? AREAS.find((a) => a.templates.some((t) => t.id === item.areaTab))?.id : undefined;
-      if (fromTab) return fromTab;
-      return DATE_AREA[item.category as DateCategory] ?? "personal";
+      const area = DATE_AREA[item.category as DateCategory];
+      return isAreaId(area) ? area : "personal";
     }
     case "periodic": {
       if (item.vehicleId) return "garage";
-      const fromTab = item.areaTab ? AREAS.find((a) => a.templates.some((t) => t.id === item.areaTab))?.id : undefined;
-      if (fromTab) return fromTab;
       const needle = (item.templateTitle ?? item.title ?? "").trim();
       if (needle) {
         const fromTpl = AREAS.find((a) => a.id !== "garage" && a.templates.some((t) => t.items.some((ti) => ti.type === "periodic" && ti.title === needle)))?.id;
@@ -864,9 +863,11 @@ export function areaOfItem(collection: AreaCollection, item: AreaItemLike, overr
     }
     case "tasks":
       if (item.cardId) return "finance";
-      return CATEGORY_AREA[item.category ?? ""] ?? "personal";
-    case "txns":
-      return CATEGORY_AREA[item.category ?? ""] ?? "personal";
+      return isAreaId(CATEGORY_AREA[item.category ?? ""]) ? CATEGORY_AREA[item.category ?? ""] : "personal";
+    case "txns": {
+      const area = CATEGORY_AREA[item.category ?? ""];
+      return isAreaId(area) ? area : "personal";
+    }
     default:
       return "personal";
   }

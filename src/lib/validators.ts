@@ -21,6 +21,26 @@ export const toLatinDigits = (s: string | number | null | undefined): string =>
 
 const digitsOnly = (s: string): string => toLatinDigits(s).replace(/\D/g, "");
 
+export function searchKey(input: string) {
+  return toLatinDigits(input).trim().toLowerCase()
+    .replace(/[يى]/g, "ی").replace(/ك/g, "ک")
+    .replace(/[\u064b-\u065f\u0640\u200e\u200f]/g, "")
+    .replace(/[\s\u200c]+/g, "");
+}
+
+// Do not silently turn a negative or fractional amount into a different price.
+export function parseWholeNumber(input: string): number | undefined | null {
+  const raw = toLatinDigits(input).trim().replace(/[,٬\s]/g, "");
+  if (!raw) return undefined;
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) return null;
+  return Number(raw);
+}
+
+export function normalizedTime(raw: string) {
+  const match = /^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/.exec(toLatinDigits(raw).trim());
+  if (match && Number(match[1]) < 24) return `${match[1].padStart(2, "0")}:${match[2]}`;
+}
+
 /* ---------- کد ملی (۱۰ رقمی با رقم کنترل) ---------- */
 export function isValidNationalCode(input: string): boolean {
   const code = digitsOnly(input);
@@ -65,7 +85,7 @@ export function luhnValid(code: string): boolean {
 }
 export function isValidCardNumber(input: string): boolean {
   const code = digitsOnly(input);
-  return /^\d{16}$/.test(code) && luhnValid(code);
+  return /^\d{16}$/.test(code) && !/^(\d)\1+$/.test(code) && luhnValid(code);
 }
 
 /* ---------- شبا: IR + ۲۴ رقم با mod-97 ---------- */

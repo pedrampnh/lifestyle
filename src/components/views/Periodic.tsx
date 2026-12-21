@@ -33,6 +33,10 @@ function DoneForm({ p, vehicle, onClose }: { p: Periodic; vehicle?: Vehicle; onC
       submitLabel="ثبت انجام سرویس"
       onSubmit={() => {
         const d = date ?? todayISO();
+        if (d > todayISO()) return toast("تاریخ سرویس انجام‌شده نمی‌تواند در آینده باشد.");
+        if (p.lastDate && d < p.lastDate) return toast("تاریخ واردشده قبل از آخرین سرویس است.");
+        if (vehicle && p.intervalKm && km === undefined) return toast("کارکرد خودرو را در زمان سرویس مشخص کن.");
+        if (km !== undefined && p.lastKm !== undefined && km < p.lastKm) return toast("کارکرد از سرویس قبلی کمتر است.");
         updateItem("periodic", p.id, { lastDate: d, lastKm: vehicle ? km : p.lastKm });
         if (vehicle) {
           const logId = addItem("logs", { vehicleId: vehicle.id, kind: "service", title: p.title, emoji: p.emoji, date: d, km, cost, place: place || undefined, notes: note || undefined });
@@ -101,9 +105,11 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, val: (typeof f)[K]) => setF((s) => ({ ...s, [k]: val }));
   const save = () => {
-    if (!f.title.trim()) return;
+    if (!f.title.trim()) return toast("عنوان را وارد کن.");
     if (!f.intervalDays && !f.intervalKm) return toast("حداقل یکی از دوره‌ها (روز یا کیلومتر) را وارد کنید");
-    const detailsError = validateTemplateDetails(f.title, details);
+    if (f.lastDate && f.lastDate > todayISO()) return toast("تاریخ آخرین سرویس نمی‌تواند در آینده باشد.");
+    if (v && f.lastKm !== undefined && f.lastKm > v.odometer) return toast("کارکرد آخرین سرویس بیشتر از کارکرد فعلی است. ابتدا کارکرد خودرو را تغییر بده.");
+    const detailsError = validateTemplateDetails(resolvedSchemaTitle ?? f.title, details);
     if (detailsError) return toast(detailsError);
     const data = {
       ...f,
@@ -115,6 +121,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
     };
     if (initial) updateItem("periodic", initial.id, data);
     else addItem("periodic", data);
+    toast("اطلاعات دوره ذخیره شد.");
     onClose();
   };
   const extraBtn = initial && (
@@ -193,7 +200,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
             <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
           </Field>
           <Field label="عنوان">
-            <input autoFocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
+            <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
           </Field>
         </div>
         <UnifiedTemplateFields
@@ -215,7 +222,7 @@ export function PeriodicForm({ initial, vehicleId, onClose }: { initial?: Period
           <input className={`${inputCls} text-center text-lg`} value={f.emoji} maxLength={4} onChange={(e) => set("emoji", e.target.value)} />
         </Field>
         <Field label="عنوان">
-          <input autoFocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
+          <input data-autofocus className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} required />
         </Field>
       </div>
       <div className={`grid gap-3 ${vehicleId ? "grid-cols-2" : ""}`}>
@@ -310,13 +317,14 @@ export function PeriodicList({ vehicleId, onOpenTemplates }: { vehicleId: string
   const [edit, setEdit] = useState<Periodic | null | undefined>(undefined);
   const [done, setDone] = useState<Periodic | null>(null);
   const [tplOpen, setTplOpen] = useState(false);
+  const today = todayISO();
   const items = useMemo(() => {
     const rank = { overdue: 0, soon: 1, ok: 2, unknown: 3 };
     return all
       .filter((p) => (vehicleId ? p.vehicleId === vehicleId : !p.vehicleId))
-      .map((p) => ({ p, info: periodicInfo(p, vehicle) }))
+      .map((p) => ({ p, info: periodicInfo(p, vehicle, today) }))
       .sort((a, b) => rank[a.info.status] - rank[b.info.status] || b.info.pct - a.info.pct);
-  }, [all, vehicleId, vehicle]);
+  }, [all, vehicleId, vehicle, today]);
   const openTemplates = () => {
     if (onOpenTemplates) onOpenTemplates();
     else setTplOpen(true);
@@ -370,7 +378,7 @@ export function PeriodicList({ vehicleId, onOpenTemplates }: { vehicleId: string
                     {p.intervalDays && p.intervalKm ? " / " : ""}
                     {p.intervalKm ? `${money(p.intervalKm)} km` : ""}
                   </div>
-                  <DetailsSummary title={p.title} details={p.details} max={3} />
+                  <DetailsSummary title={p.templateTitle ?? p.title} details={p.details} max={3} />
                 </div>
               </div>
               <div className="mt-3 flex items-center gap-2">
@@ -386,10 +394,9 @@ export function PeriodicList({ vehicleId, onOpenTemplates }: { vehicleId: string
         })}
         {items.length === 0 && (
           <Empty
-            emoji={vehicleId ? "🛠️" : "🔁"}
+            icon="repeat"
             title="هنوز موردی ثبت نشده"
             hint="یکی از سرویس‌ها را انتخاب کن یا مورد دلخواهت را ثبت کن."
-            action={<Btn onClick={openTemplates}><Icon name="plus" className="h-4 w-4" /> افزودن</Btn>}
           />
         )}
       </div>

@@ -59,10 +59,11 @@ export function checkCardService(force = false): Promise<CardServiceStatus> {
   return statusCache;
 }
 
-export function useCardServiceStatus() {
+export function useCardServiceStatus(enabled: boolean) {
   const [status, setStatus] = useState<CardServiceStatus>("checking");
   const [tick, setTick] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     void checkCardService(tick > 0).then((s) => {
       if (alive) setStatus(s);
@@ -70,7 +71,7 @@ export function useCardServiceStatus() {
     return () => {
       alive = false;
     };
-  }, [tick]);
+  }, [tick, enabled]);
   return {
     status,
     recheck: () => {

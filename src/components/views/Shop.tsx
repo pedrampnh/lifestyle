@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
-import { addItem, buyItem, removeItem, updateItem, useData, type Priority, type ShopItem } from "@/lib/store";
-import { fa, formatJalali, todayISO } from "@/lib/jalali";
+import { addItem, buyItem, editPurchase, removeItem, useData, type Priority, type ShopItem } from "@/lib/store";
+import { fa, formatJalali } from "@/lib/jalali";
 import { Badge, Btn, Card, Empty, Fab, Field, Form, Icon, Modal, NumInput, PageHeader, PRIORITY, Segmented, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
 import { safeHttpUrl } from "@/lib/validators";
@@ -16,7 +16,7 @@ import {
   validateTemplateDetails,
 } from "@/lib/item-fields";
 
-function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need" | "wish"; onClose: () => void }) {
+export function ShopForm({ initial, kind, onClose, onSaved }: { initial?: ShopItem; kind: "need" | "wish"; onClose: () => void; onSaved?: (kind: ShopItem["kind"]) => void }) {
   const schemaKey = initial?.templateTitle ?? initial?.title;
   const hydrated = useMemo(
     () => hydrateTemplateData(schemaKey, initial?.details, { price: initial?.price, store: initial?.store }),
@@ -39,21 +39,17 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const save = () => {
-    if (!f.title.trim()) return;
-    const detailsError = validateTemplateDetails(f.title, details);
+    if (!f.title.trim()) return toast("عنوان خرید را وارد کن.");
+    if (f.qty < 1 || !Number.isSafeInteger((f.price ?? 0) * f.qty)) return toast("تعداد یا مبلغ کل معتبر نیست.");
+    if (f.link.trim() && !safeHttpUrl(f.link)) return toast("آدرس فروشگاه معتبر نیست.");
+    const detailsError = validateTemplateDetails(resolvedSchemaTitle ?? f.title, details, { price: f.price });
     if (detailsError) return toast(detailsError);
     const data = { ...f, title: f.title.trim(), templateTitle: meta.matched ? resolvedSchemaTitle ?? f.title.trim() : undefined, qty: f.qty || 1, details: cleanDetails(details, preservedUnknown) };
     if (initial) {
-      updateItem("shop", initial.id, data);
-      if (initial.txnId) {
-        if (f.price) {
-          updateItem("txns", initial.txnId, { amount: f.price * (f.qty || 1), date: todayISO(), note: f.title.trim() });
-        } else {
-          removeItem("txns", initial.txnId);
-          updateItem("shop", initial.id, { txnId: undefined });
-        }
-      }
+      if (initial.txnId && !f.price && !confirmDelete("با پاک کردن قیمت، هزینهٔ مرتبط هم از دفتر مالی حذف می‌شود. ادامه می‌دهی؟")) return;
+      editPurchase(initial, data);
     } else addItem("shop", { ...data, bought: false });
+    if (!initial?.bought) onSaved?.(data.kind);
     toast("ذخیره شد");
     onClose();
   };
@@ -61,7 +57,7 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
     <Btn
       v="danger"
       onClick={() => {
-        if (confirmDelete()) {
+        if (confirmDelete(initial.txnId ? "خرید از فهرست حذف شود؟ هزینه در دفتر مالی باقی می‌ماند." : undefined)) {
           removeItem("shop", initial.id);
           onClose();
         }
@@ -94,8 +90,8 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
             value={f.kind}
             onChange={(v) => set("kind", v)}
             options={[
-              { v: "need", label: "🛒 لیست خرید" },
-              { v: "wish", label: "✨ آرزوها" },
+              { v: "need", label: "لیست خرید" },
+              { v: "wish", label: "آرزوها" },
             ]}
           />
         ),
@@ -152,7 +148,7 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
     return (
       <Form onSubmit={save} extra={extraBtn}>
         <Field label="عنوان">
-          <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+          <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
         </Field>
         <UnifiedTemplateFields
           fields={meta.fields}
@@ -172,12 +168,12 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
         value={f.kind}
         onChange={(v) => set("kind", v)}
         options={[
-          { v: "need", label: "🛒 لیست خرید" },
-          { v: "wish", label: "✨ آرزوها" },
+          { v: "need", label: "لیست خرید" },
+          { v: "wish", label: "آرزوها" },
         ]}
       />
       <Field label="چی می‌خوای بخری؟">
-        <input autoFocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
+        <input data-autofocus required className={inputCls} value={f.title} onChange={(e) => set("title", e.target.value)} />
       </Field>
       <div className="grid grid-cols-[1fr_90px] gap-3">
         <Field label="قیمت تقریبی (هر عدد)">
@@ -214,19 +210,16 @@ function ShopForm({ initial, kind, onClose }: { initial?: ShopItem; kind: "need"
   );
 }
 
-function BoughtForm({ item, onClose }: { item: ShopItem; onClose: () => void }) {
+export function BoughtForm({ item, onClose }: { item: ShopItem; onClose: () => void }) {
   const [price, setPrice] = useState<number | undefined>(item.price);
   const [toMoney, setToMoney] = useState(true);
   return (
     <Form
       submitLabel="خریداری شد"
       onSubmit={() => {
-        buyItem(item.id, true, price);
-        if (price && toMoney) {
-          const txnId = addItem("txns", { type: "expense", amount: price * item.qty, category: "خرید", date: todayISO(), note: item.title });
-          updateItem("shop", item.id, { txnId });
-        }
-        toast("به خریدهای انجام‌شده رفت 🛍️");
+        if (price && !Number.isSafeInteger(price * item.qty)) return toast("مبلغ کل بیش از حد بزرگ است.");
+        buyItem(item.id, true, price, toMoney);
+        toast(price && toMoney ? "خرید و هزینهٔ آن ثبت شد." : "خرید ثبت شد.");
         onClose();
       }}
     >
@@ -265,7 +258,7 @@ export default function Shop() {
   return (
     <div>
       <PageHeader title="خرید و آرزوها" sub="لیست خرید، چیزهایی که دوست داری بخری و خریدهای انجام‌شده" />
-      <div className="mb-4 grid grid-cols-3 gap-2">
+      <div className="totals mb-4 grid grid-cols-3 gap-2">
         <Stat label="لیست خرید" value={money(sum(needs))} sub={`${fa(needs.length)} مورد`} emoji="🛒" />
         <Stat label="آرزوها" value={money(sum(wishes))} sub={`${fa(wishes.length)} مورد`} emoji="✨" tone="amber" />
         <Stat label="خرید شده" value={money(sum(bought))} sub={`${fa(bought.length)} مورد`} emoji="🛍️" tone="green" />
@@ -274,9 +267,9 @@ export default function Shop() {
         value={tab}
         onChange={setTab}
         options={[
-          { v: "need", label: "🛒 لیست خرید", count: needs.length },
-          { v: "wish", label: "✨ آرزوها", count: wishes.length },
-          { v: "bought", label: "✅ خریداری‌شده" },
+          { v: "need", label: "لیست خرید", count: needs.length },
+          { v: "wish", label: "آرزوها", count: wishes.length },
+          { v: "bought", label: "خریداری‌شده" },
         ]}
       />
       <div className="space-y-2">
@@ -284,13 +277,14 @@ export default function Shop() {
           <Card key={s.id} className="!p-3">
             <div className="flex items-center gap-3">
               <button
-                aria-label={s.bought ? "بازگردانی" : "خریداری شد"}
+                aria-pressed={s.bought} aria-label={s.bought ? "بازگردانی" : "خریداری شد"}
                 onClick={() => {
                   if (!s.bought) return setBuy(s);
-                  if (s.txnId) removeItem("txns", s.txnId);
+                  if (s.txnId && !confirmDelete("این مورد به فهرست خرید برگردد و هزینهٔ مرتبط از دفتر مالی حذف شود؟")) return;
                   buyItem(s.id, false);
+                  setTab(s.kind);
                 }}
-                className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${s.bought ? "border-emerald-500 bg-emerald-500 text-white" : "border-line"}`}
+                className={`check-target grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${s.bought ? "border-emerald-500 bg-emerald-500 text-white" : "border-muted"}`}
               >
                 {s.bought && <Icon name="check" className="h-3.5 w-3.5" />}
               </button>
@@ -311,13 +305,13 @@ export default function Shop() {
                   <span className="truncate">{s.title}</span>
                   {s.qty > 1 && <Badge>×{fa(s.qty)}</Badge>}
                 </div>
-                <div className="mt-0.5 text-[11px] text-muted">
+                <div className="mt-0.5 line-clamp-2 text-xs text-muted">
                   {s.store && `${s.store} · `}
                   {s.bought ? `خرید: ${formatJalali(s.boughtAt)}` : s.notes}
                 </div>
-                <DetailsSummary title={s.title} details={s.details} max={2} />
+                <DetailsSummary title={s.templateTitle ?? s.title} details={s.details} max={2} />
               </div>
-              <div className="text-left">
+              <div className="max-w-[40%] text-left">
                 {s.price ? <div className="text-sm font-bold">{money(s.price * s.qty)}</div> : <div className="text-xs text-muted">—</div>}
                 <div className="text-[10px] text-muted">تومان</div>
               </div>
@@ -329,11 +323,11 @@ export default function Shop() {
             </div>
           </Card>
         ))}
-        {list.length === 0 && <Empty emoji={tab === "wish" ? "✨" : tab === "bought" ? "🛍️" : "🛒"} title={tab === "bought" ? "هنوز خریدی ثبت نشده" : "لیست خالیه"} hint={tab === "bought" ? "هر موردی که تیک خریدش را بزنی اینجا می‌آید." : "با دکمهٔ + مورد جدید اضافه کن."} />}
+        {list.length === 0 && <Empty icon="cart" title={tab === "bought" ? "هنوز خریدی ثبت نشده" : "لیست خالیه"} hint={tab === "bought" ? "هر موردی که تیک خریدش را بزنی اینجا می‌آید." : "با دکمهٔ + مورد جدید اضافه کن."} />}
       </div>
       <Fab onClick={() => setEdit(null)} />
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش" : "مورد جدید"}>
-        {edit !== undefined && <ShopForm key={edit?.id ?? "new"} initial={edit ?? undefined} kind={tab === "wish" ? "wish" : "need"} onClose={() => setEdit(undefined)} />}
+        {edit !== undefined && <ShopForm key={edit?.id ?? "new"} initial={edit ?? undefined} kind={tab === "wish" ? "wish" : "need"} onSaved={setTab} onClose={() => setEdit(undefined)} />}
       </Modal>
       <Modal open={!!buy} onClose={() => setBuy(null)} title="ثبت خرید">
         {buy && <BoughtForm item={buy} onClose={() => setBuy(null)} />}

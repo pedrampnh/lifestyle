@@ -14,7 +14,7 @@ import {
   type PersonalDocumentKind,
 } from "@/lib/personal-documents";
 import { diffDays, fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
-import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, PhotoField, confirmDelete, inputCls, toast } from "../ui";
+import { Badge, Btn, Card, DateInput, Field, Form, Icon, IconBtn, PhotoField, confirmDelete, inputCls, toast } from "../ui";
 import { GroupHeading, ItemDetailsSheet, LegacyExtraFields, type DetailExtraRow } from "../ItemFields";
 import { Modal } from "../ui";
 import { validationError, type ValidationKind } from "@/lib/validators";
@@ -43,30 +43,18 @@ export function PersonalDocumentsSection({
   const shown = compact ? documents.slice(0, 3) : documents;
 
   return (
-    <section className="space-y-3 rounded-3xl border border-line bg-surface p-4 shadow-sm">
+    <section className="area-section space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="font-extrabold">🗂️ اسناد و مدارک</h2>
-          <p className="mt-0.5 text-[11px] leading-5 text-muted">مدارک را ثبت کن؛ تاریخ انقضا به‌صورت خودکار یادآور می‌سازد.</p>
-        </div>
-        <Btn s="sm" onClick={() => onAdd()}>
+        <h2 className="font-extrabold">اسناد و مدارک</h2>
+        <Btn s="sm" v="soft" onClick={() => onAdd()}>
           <Icon name="plus" className="h-4 w-4" /> افزودن سند
         </Btn>
       </div>
 
       {documents.length === 0 ? (
-        <Empty
-          emoji="🗂️"
-          title="هنوز سندی ثبت نشده"
-          hint="شناسنامه، کارت ملی، گذرنامه یا سند دلخواهت را با فیلدهای مخصوص خودش ثبت کن."
-          action={
-            <Btn s="sm" onClick={() => onAdd()}>
-              <Icon name="plus" className="h-4 w-4" /> ثبت اولین سند
-            </Btn>
-          }
-        />
+        <p className="text-sm leading-7 text-muted">هنوز سندی ثبت نکرده‌ای. تاریخ انقضای گذرنامه، کارت ملی یا هر سند دیگری را ثبت کن تا یادآور آن ساخته شود.</p>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {shown.map((document) => {
             const type = getPersonalDocumentType(document.kind);
             const hDoc = hydratePersonalDocument(document);
@@ -98,7 +86,7 @@ export function PersonalDocumentsSection({
                     className="min-w-0 flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h3 className="truncate text-sm font-bold">{document.title}</h3>
+                      <h3 className="line-clamp-2 text-sm font-bold">{document.title}</h3>
                       {days !== undefined && (
                         <Badge tone={days < 0 ? "red" : days <= 30 ? "amber" : "green"}>
                           {days < 0 ? "منقضی شده" : days === 0 ? "انقضا امروز" : `${fa(days)} روز تا انقضا`}
@@ -133,7 +121,7 @@ export function PersonalDocumentsSection({
                     />
                   </div>
                 </div>
-                {document.notes && <p className="mt-2 border-t border-line pt-2 text-[11px] leading-5 text-muted">{document.notes}</p>}
+                {document.notes && <p className="mt-2 line-clamp-3 border-t border-line pt-2 text-xs leading-5 text-muted">{document.notes}</p>}
               </Card>
             );
           })}
@@ -214,6 +202,7 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
   };
 
   const save = () => {
+    if (issueDate && expiryDate && issueDate > expiryDate) return toast("تاریخ انقضا نمی‌تواند قبل از صدور سند باشد.");
     const cleanTitle = kind === "other" ? title.trim() : type.label;
     if (!cleanTitle) {
       toast("عنوان سند را وارد کن");
@@ -304,9 +293,9 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
               type="button"
               onClick={() => chooseKind(option.id)}
               aria-pressed={kind === option.id}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${kind === option.id ? "border-brand bg-brand-soft text-brand" : "border-line text-muted"}`}
+              className={`min-h-10 rounded-lg border px-3 py-1.5 text-[13px] font-medium transition ${kind === option.id ? "border-brand bg-brand-soft text-brand" : "border-line text-muted"}`}
             >
-              {option.emoji} {option.label}
+              {option.label}
             </button>
           ))}
           {visibleTypes.length === 0 && <p className="w-full py-2 text-center text-xs text-muted">نوع سندی پیدا نشد.</p>}
@@ -315,7 +304,7 @@ export function PersonalDocumentForm({ initial, initialKind, onClose }: { initia
 
       {kind === "other" && (
         <Field label="عنوان سند">
-          <input autoFocus className={inputCls} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="مثلاً سند مالکیت، گواهی و…" />
+          <input data-autofocus className={inputCls} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="مثلاً سند مالکیت، گواهی و…" />
         </Field>
       )}
 
@@ -462,7 +451,7 @@ function DocField({
           onChange={(e) => onChange(field.key, e.target.value)}
           onBlur={() => setTouched(true)}
         />
-        {error && touched && <p className="mt-1 text-[11px] leading-5 text-red-500">{error}</p>}
+        {error && touched && <p role="alert" className="mt-1 text-xs leading-5 text-red-700 dark:text-red-300">{error}</p>}
       </div>
     );
   }

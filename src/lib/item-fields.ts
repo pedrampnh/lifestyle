@@ -6,8 +6,8 @@
  * متصل می‌شوند تا هیچ فیلد تکراری یا موازی نمایش داده نشود.
  * کلیدهای قدیمی با `LEGACY_KEY_MAP` و `hydrateTemplateData` به کلید جدید نگاشت می‌شوند
  * و هر کلید ناشناختهٔ دارای مقدار بدون حذف، در «سایر اطلاعات ثبت‌شده» حفظ و نمایش داده می‌شود. */
-import { fa, formatJalali } from "./jalali";
-import { toLatinDigits, validationError, type ValidationKind } from "./validators";
+import { fa, formatJalali, isISODate } from "./jalali";
+import { normalizedTime, parseWholeNumber, toLatinDigits, validationError, type ValidationKind } from "./validators";
 
 export type { ValidationKind };
 
@@ -1137,22 +1137,13 @@ export function hydrateTemplateData(
     const field = fieldsByKey.get(mappedKey);
     if (field) {
       // اگر فیلد جدید به فیلد هسته‌ای متصل است → مقدار به corePatch می‌رود (اگر هسته‌ای خالی است)
-      if (field.bind === "coreAmount" && existingCore.amount === undefined) {
-        const num = Number(toLatinDigits(val).replace(/[^\d.]/g, ""));
-        if (Number.isFinite(num) && num > 0) corePatch.amount = num;
-        consumedKeys.add(oldKey);
-        continue;
-      }
-      if (field.bind === "coreCost" && existingCore.cost === undefined) {
-        const num = Number(toLatinDigits(val).replace(/[^\d.]/g, ""));
-        if (Number.isFinite(num) && num > 0) corePatch.cost = num;
-        consumedKeys.add(oldKey);
-        continue;
-      }
-      if (field.bind === "corePrice" && existingCore.price === undefined) {
-        const num = Number(toLatinDigits(val).replace(/[^\d.]/g, ""));
-        if (Number.isFinite(num) && num > 0) corePatch.price = num;
-        consumedKeys.add(oldKey);
+      if (field.bind === "coreAmount" || field.bind === "coreCost" || field.bind === "corePrice") {
+        const key = field.bind === "coreAmount" ? "amount" : field.bind === "coreCost" ? "cost" : "price";
+        const num = parseWholeNumber(val.replace(/تومان$/, ""));
+        if (num != null && existingCore[key] === undefined && corePatch[key] === undefined) {
+          corePatch[key] = num;
+          consumedKeys.add(oldKey);
+        }
         continue;
       }
       if (field.bind === "corePlace" && !existingCore.place) {
@@ -1161,17 +1152,21 @@ export function hydrateTemplateData(
         continue;
       }
       if (field.bind === "coreDate" && !existingCore.date) {
+        if (!isISODate(val)) continue;
         corePatch.date = val;
         consumedKeys.add(oldKey);
         continue;
       }
       if (field.bind === "coreDue" && !existingCore.due) {
+        if (!isISODate(val)) continue;
         corePatch.due = val;
         consumedKeys.add(oldKey);
         continue;
       }
       if (field.bind === "coreTime" && !existingCore.time) {
-        corePatch.time = val;
+        const time = normalizedTime(val);
+        if (!time) continue;
+        corePatch.time = time;
         consumedKeys.add(oldKey);
         continue;
       }
@@ -1212,9 +1207,10 @@ export function hydrateTemplateData(
     }
 
     // نگاشت‌های قدیمی بدون فیلد معادل در details (مثل premiumExtra روی بیمه بدنه → amount)
-    if (oldKey === "premiumExtra" && existingCore.amount === undefined) {
-      const num = Number(toLatinDigits(val).replace(/[^\d.]/g, ""));
-      if (Number.isFinite(num) && num > 0) corePatch.amount = num;
+    if (oldKey === "premiumExtra" && existingCore.amount === undefined && corePatch.amount === undefined) {
+      const num = parseWholeNumber(val.replace(/تومان$/, ""));
+      if (num == null) continue;
+      corePatch.amount = num;
       consumedKeys.add(oldKey);
     }
   }

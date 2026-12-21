@@ -33,6 +33,7 @@ import {
 import { CLOUDFLARE_CARD_PATCH } from "@/lib/cloudflare-worker";
 import { trackGeneration, useGenerating } from "@/lib/garage-image";
 import { JALALI_MONTHS, fa, isoToJalali, todayISO } from "@/lib/jalali";
+import { isValidCardNumber } from "@/lib/validators";
 import { Badge, Btn, Empty, Field, Form, Icon, IconBtn, Modal, Segmented, Stat, confirmDelete, inputCls, toast } from "../ui";
 
 const copyText = async (text: string, msg: string) => {
@@ -102,23 +103,23 @@ export function BankCardVisual({
   onEdit?: () => void;
 }) {
   const [revealNumber, setRevealNumber] = useState(preview);
-  const [revealCvv, setRevealCvv] = useState(preview);
+  const [revealCvv, setRevealCvv] = useState(false);
   const generatingNow = useGenerating(card.id ?? "");
   const working = busy || generatingNow;
   const theme = themeOfCard(card);
   const meta = bankMetaOf(card.bank);
   const exp = bankExpiryStatus(card);
   const digits = cleanCardDigits(card.cardNumber);
-  const hasDesign = card.designMode !== "color" && !!card.designUrl;
+  const hasDesign = card.designMode !== "color" && /^data:image\/(png|jpeg|webp);base64,/i.test(card.designUrl ?? "");
 
   const background = hasDesign
-    ? `linear-gradient(180deg, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.10) 42%, rgba(0,0,0,0.50) 100%), url(${card.designUrl})`
+    ? `linear-gradient(180deg, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.10) 42%, rgba(0,0,0,0.50) 100%), url(${JSON.stringify(card.designUrl)})`
     : theme.bg;
 
   return (
-    <div className="group relative">
+    <div className="bank-visual group relative min-w-0">
       <div
-        className="relative flex aspect-[1.586/1] w-full flex-col justify-between overflow-hidden rounded-[22px] bg-cover bg-center p-5 text-white shadow-lg shadow-black/15 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl"
+        className="relative flex aspect-[1.586/1] min-h-[184px] w-full flex-col justify-between overflow-hidden rounded-[20px] bg-cover bg-center p-[5%] text-white shadow-md shadow-black/10 transition duration-200 hover:-translate-y-0.5 hover:shadow-lg"
         style={{ backgroundImage: background }}
       >
         {/* لایه‌های نوری ظریف مثل کارت‌های موبایل‌بانک (فقط در طرح رنگی) */}
@@ -157,7 +158,7 @@ export function BankCardVisual({
                   type="button"
                   onClick={() => setRevealNumber((v) => !v)}
                   aria-label={revealNumber ? "مخفی کردن شماره کارت" : "نمایش شماره کارت"}
-                  className="grid h-7 w-7 place-items-center rounded-lg bg-black/25 text-white/90 backdrop-blur-sm transition hover:bg-black/35"
+                  className="grid size-9 place-items-center rounded-lg bg-black/25 text-white backdrop-blur-sm transition hover:bg-black/35"
                 >
                   <Icon name={revealNumber ? "eyeOff" : "eye"} className="h-3.5 w-3.5" />
                 </button>
@@ -166,7 +167,7 @@ export function BankCardVisual({
                     type="button"
                     onClick={() => copyText(digits, "شماره کارت کپی شد ✅")}
                     aria-label="کپی شماره کارت"
-                    className="grid h-7 w-7 place-items-center rounded-lg bg-black/25 text-white/90 backdrop-blur-sm transition hover:bg-black/35"
+                    className="grid size-9 place-items-center rounded-lg bg-black/25 text-white backdrop-blur-sm transition hover:bg-black/35"
                   >
                     <Icon name="copy" className="h-3.5 w-3.5" />
                   </button>
@@ -174,7 +175,7 @@ export function BankCardVisual({
               </div>
             )}
           </div>
-          <div dir="ltr" className="num select-all text-center font-mono text-[17px] font-bold tracking-[0.14em] text-white drop-shadow-md sm:text-[19px]">
+          <div dir="ltr" className="bank-number num select-all text-center font-mono font-bold tracking-[0.1em] whitespace-nowrap text-white drop-shadow-md">
             {formatCardNumber(digits, !revealNumber)}
           </div>
         </div>
@@ -194,6 +195,7 @@ export function BankCardVisual({
                   type="button"
                   disabled={preview}
                   onClick={() => !preview && setRevealCvv((v) => !v)}
+                  aria-label={revealCvv ? "مخفی کردن CVV2" : "نمایش CVV2"}
                   className="num font-mono text-xs font-bold tracking-wider hover:underline disabled:no-underline"
                   title="نمایش یا مخفی کردن CVV2"
                 >
@@ -253,7 +255,7 @@ export function BankCardVisual({
               </button>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {card.id && card.designMode === "ai" && !card.designUrl && !working && (
               <Btn s="sm" v="soft" onClick={() => void autoDesignCard({ id: card.id!, bank: card.bank, theme: card.theme, designKey: card.designKey }, true)}>
                 <Icon name="spark" className="h-3.5 w-3.5" /> ساخت طرح هوشمند
@@ -291,7 +293,6 @@ export function BankCardForm({ initial, onClose }: { initial?: BankCard; onClose
   const todayJ = isoToJalali(todayISO());
   const allCards = useData("bankCards");
   const otherCards = useMemo(() => allCards.filter((c) => c.id !== initial?.id), [allCards, initial?.id]);
-  const { status, recheck } = useCardServiceStatus();
 
   const knownBank = initial ? IRANIAN_BANKS.some((b) => b.name === initial.bank && b.name !== "سایر") : true;
   const [bankChoice, setBankChoice] = useState(initial ? (knownBank ? initial.bank : "سایر") : "ملت");
@@ -308,7 +309,8 @@ export function BankCardForm({ initial, onClose }: { initial?: BankCard; onClose
   const [notes, setNotes] = useState(initial?.notes ?? "");
 
   /* طرح کارت */
-  const [designMode, setDesignMode] = useState<"ai" | "color">(initial?.designMode ?? (initial ? "color" : "ai"));
+  const [designMode, setDesignMode] = useState<"ai" | "color">(initial?.designMode ?? "color");
+  const { status, recheck } = useCardServiceStatus(designMode === "ai");
   const [finish, setFinish] = useState<CardFinish>(finishOfKey(initial?.designKey));
   const [designUrl, setDesignUrl] = useState<string | undefined>(initial?.designUrl);
   const [designKey, setDesignKey] = useState<string | undefined>(initial?.designKey);
@@ -319,6 +321,7 @@ export function BankCardForm({ initial, onClose }: { initial?: BankCard; onClose
   const resolvedBank = bankChoice === "سایر" ? bankCustom.trim() || "سایر" : bankChoice;
   const digits = cleanCardDigits(cardNumber);
   const yearOptions = Array.from({ length: 14 }, (_, i) => todayJ.jy - 2 + i);
+  if (initial && !yearOptions.includes(initial.expYear)) yearOptions.push(initial.expYear);
   const currentKey = cardDesignKey(resolvedBank, theme, finish);
   const designFresh = !!designUrl && designKey === currentKey;
   const shebaOk = sheba.length === 24 && isValidSheba(sheba);
@@ -394,7 +397,10 @@ export function BankCardForm({ initial, onClose }: { initial?: BankCard; onClose
       submitLabel={initial ? "ذخیره تغییرات کارت" : "ثبت کارت و تنظیم یادآور"}
       onSubmit={() => {
         if (digits.length < 16) return toast("شماره کارت باید ۱۶ رقم باشد");
-        if (!resolvedBank.trim()) return toast("نام بانک را مشخص کن");
+        if (digits !== initial?.cardNumber && !isValidCardNumber(digits)) return toast("شمارهٔ کارت معتبر نیست. ارقام را بررسی کن.");
+        if (otherCards.some(c => cleanCardDigits(c.cardNumber) === digits) && digits !== initial?.cardNumber) return toast("این کارت قبلاً ثبت شده است.");
+        if (cvv && !/^\d{3,4}$/.test(cvv)) return toast("CVV2 باید ۳ یا ۴ رقم باشد.");
+        if (bankChoice === "سایر" && !bankCustom.trim()) return toast("نام بانک را مشخص کن");
         if (sheba && !shebaOk) return toast("شمارهٔ شبا معتبر نیست؛ ۲۴ رقم بعد از IR را بررسی کن");
 
         const data = { ...previewCard, sheba: shebaStored(sheba) };
@@ -505,12 +511,13 @@ export function BankCardForm({ initial, onClose }: { initial?: BankCard; onClose
             ))}
           </select>
         </Field>
-        <Field label="CVV2 (اختیاری)">
+      <Field label="CVV2 (اختیاری)" hint="اطلاعات رمزگذاری نمی‌شوند. بهتر است خالی بماند.">
           <input
             dir="ltr"
             inputMode="numeric"
             maxLength={4}
             type="password"
+            autoComplete="off"
             className={`${inputCls} text-center font-mono`}
             placeholder="•••"
             value={cvv}
@@ -550,7 +557,7 @@ export function BankCardForm({ initial, onClose }: { initial?: BankCard; onClose
       <div className="space-y-3 rounded-2xl border border-line bg-surface2/40 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm font-bold">🎨 رنگ و طرح کارت</div>
-          <Badge tone={badge.tone}>{badge.text}</Badge>
+          {designMode === "ai" && <Badge tone={badge.tone}>{badge.text}</Badge>}
         </div>
 
         <Segmented
@@ -713,14 +720,14 @@ export function BankCardsSection({
             </Btn>
           )}
           <span className="basis-full text-[11px] leading-5 text-muted sm:basis-auto sm:flex-1">
-            با ثبت هر کارت، تصویر آن ساخته می‌شود و یادآوری انقضا و تمدید خودکار فعال خواهد شد.
+            برای هر کارت، یادآور انقضا و کار تمدید در ۳۰ روز مانده به انقضا ساخته می‌شود.
           </span>
         </div>
       )}
 
       {cards.length > 0 && (
         <div className="grid grid-cols-3 gap-2">
-          <Stat label="کارت‌های فعال" value={fa(stats.total)} emoji="💳" tone="brand" />
+          <Stat label="کارت‌های فعال" value={fa(stats.total - stats.expired)} tone="brand" />
           <Stat label="رو به انقضا" value={fa(stats.soon)} emoji="⏳" tone={stats.soon ? "amber" : "green"} />
           <Stat label="منقضی‌شده" value={fa(stats.expired)} emoji="⚠️" tone={stats.expired ? "red" : "green"} />
         </div>
@@ -728,7 +735,7 @@ export function BankCardsSection({
 
       {cards.length === 0 ? (
         <Empty
-          emoji="💳"
+          icon="card"
           title="هنوز کارت بانکی ثبت نشده"
           hint="اطلاعات کارتت را ثبت کن تا مثل موبایل‌بانک نمایش داده شود و پیش از انقضا یادآوری بگیری."
           action={
@@ -738,7 +745,7 @@ export function BankCardsSection({
           }
         />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {cards.map((card) => (
             <BankCardVisual key={card.id} card={card} onEdit={() => setEdit(card)} />
           ))}

@@ -51,7 +51,8 @@ function BoardCard({
         dragging ? "opacity-40" : ""
       } ${t.done ? "opacity-75" : ""}`}
     >
-      <div className="text-[13px] font-medium leading-6">{t.title}</div>
+      <button type="button" aria-label={`ویرایش ${t.title}`} onClick={e => { e.stopPropagation(); onEdit(t); }}
+        className="line-clamp-3 min-h-8 w-full text-right text-sm font-semibold leading-6">{t.title}</button>
       <div className="mt-1.5 flex flex-wrap gap-1">
         {t.due && (
           <Badge tone={overdue ? "red" : t.due === today ? "brand" : "gray"}>
@@ -75,12 +76,12 @@ function BoardCard({
         <div className="flex items-center gap-0.5">
           {prev && (
             <span onClick={(e) => e.stopPropagation()}>
-              <IconBtn name="chevron" label={`انتقال به ${prev.label}`} onClick={() => onMove(t, prev.key)} />
+              <IconBtn name="chevron" label={`انتقال به ${prev.label}`} className="rotate-180" onClick={() => onMove(t, prev.key)} />
             </span>
           )}
           {next && (
             <span onClick={(e) => e.stopPropagation()}>
-              <IconBtn name="chevron" label={`انتقال به ${next.label}`} className="rotate-180" onClick={() => onMove(t, next.key)} />
+              <IconBtn name="chevron" label={`انتقال به ${next.label}`} onClick={() => onMove(t, next.key)} />
             </span>
           )}
         </div>
@@ -124,7 +125,7 @@ export default function Kanban() {
     if (cur === "done") toast(`به «${to === "doing" ? "در حال انجام" : "برای انجام"}» برگشت`);
   }
 
-  const overdueCount = grouped.todo.filter((t) => t.due && t.due < today).length;
+  const overdueCount = tasks.filter((t) => !t.done && t.due && t.due < today).length;
   const openCount = tasks.filter((t) => !t.done).length;
 
   return (
@@ -180,7 +181,7 @@ export default function Kanban() {
                   type="button"
                   onClick={() => setAdding(col.key)}
                   aria-label={`افزودن کار در ${col.label}`}
-                  className="mr-auto grid h-7 w-7 place-items-center rounded-lg text-muted transition hover:bg-surface hover:text-brand"
+                  className="mr-auto grid h-10 w-10 place-items-center rounded-lg text-muted transition hover:bg-surface hover:text-brand"
                 >
                   <Icon name="plus" className="h-4 w-4" />
                 </button>
@@ -214,9 +215,9 @@ export default function Kanban() {
       {tasks.length === 0 && (
         <div className="mt-4">
           <Empty
-            emoji="🗂️"
-            title="تختهٔ کارت خالی است"
-            hint="اولین کار را اضافه کن تا خیلی سریع شروع کنی."
+            icon="board"
+            title="تختهٔ کار خالی است"
+            hint="از دکمهٔ افزودن در ستون دلخواهت شروع کن."
           />
         </div>
       )}
@@ -224,7 +225,7 @@ export default function Kanban() {
       <Fab onClick={() => setAdding("todo")} label="افزودن کار" />
 
       <Modal open={adding !== null} onClose={() => setAdding(null)} title="کار جدید">
-        {adding && <TaskForm defaults={{ status: adding === "doing" ? "doing" : "todo" }} onClose={() => setAdding(null)} />}
+        {adding && <TaskForm defaults={{ status: adding === "doing" ? "doing" : "todo", done: adding === "done", doneAt: adding === "done" ? today : undefined }} onClose={() => setAdding(null)} />}
       </Modal>
 
       <Modal open={edit !== null} onClose={() => setEdit(null)} title="ویرایش کار">

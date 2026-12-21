@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { addItem, removeItem, updateItem, useData, type HomeItem } from "@/lib/store";
 import { addDays, fa, formatJalali, todayISO } from "@/lib/jalali";
-import { Badge, Btn, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, Stat, confirmDelete, inputCls, toast } from "../ui";
+import { Badge, Btn, DateInput, Field, Form, Icon, IconBtn, Modal, NumInput, Stat, confirmDelete, inputCls, toast } from "../ui";
 
 /* وسایل خانه با سرویس دوره‌ای و گارانتی؛ مثل گاراژ، هر وسیله تاریخ سرویس و گارانتی خودش را دارد */
 export const HOME_KINDS: { label: string; emoji: string; service?: number }[] = [
@@ -63,7 +63,7 @@ function PickOrType({ value, options, onChange, placeholder }: { value: string; 
   );
 }
 
-function HomeForm({ initial, onClose }: { initial?: HomeItem; onClose: () => void }) {
+export function HomeForm({ initial, onClose }: { initial?: HomeItem; onClose: () => void }) {
   const [f, setF] = useState({
     kind: initial?.kind ?? "",
     name: initial?.name ?? "",
@@ -83,6 +83,8 @@ function HomeForm({ initial, onClose }: { initial?: HomeItem; onClose: () => voi
     <Form
       onSubmit={() => {
         if (!f.kind) return toast("نوع وسیله را انتخاب کن");
+        if (f.purchaseDate && f.warrantyUntil && f.purchaseDate > f.warrantyUntil) return toast("پایان گارانتی باید بعد از تاریخ خرید باشد.");
+        if (f.lastServiceDate && f.lastServiceDate > todayISO()) return toast("آخرین سرویس نمی‌تواند در آینده باشد.");
         const data = {
           kind: f.kind,
           name: f.name.trim() || f.kind,
@@ -98,6 +100,7 @@ function HomeForm({ initial, onClose }: { initial?: HomeItem; onClose: () => voi
         };
         if (initial) updateItem("homeItems", initial.id, data);
         else addItem("homeItems", data);
+        toast("اطلاعات وسیله ثبت شد.");
         onClose();
       }}
       extra={
@@ -126,8 +129,8 @@ function HomeForm({ initial, onClose }: { initial?: HomeItem; onClose: () => voi
               setF((s) => ({
                 ...s,
                 kind: e.target.value,
-                name: s.name || e.target.value,
-                serviceEveryDays: s.serviceEveryDays ?? k.service,
+                name: s.name === s.kind ? e.target.value : s.name,
+                serviceEveryDays: s.serviceEveryDays === kindOf(s.kind).service ? k.service : s.serviceEveryDays ?? k.service,
               }));
             }}
           >
@@ -198,7 +201,7 @@ export function HomeItemsSection({ compact = false }: { compact?: boolean } = {}
   }).length;
 
   return (
-    <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm space-y-4">
+    <section className="area-section space-y-4">
       {!compact && (
         <div className="grid grid-cols-3 gap-2">
           <Stat label="وسایل خانه" value={fa(items.length)} emoji="🏠" tone="brand" />
@@ -215,24 +218,24 @@ export function HomeItemsSection({ compact = false }: { compact?: boolean } = {}
       </div>
 
       {sorted.length === 0 ? (
-        <Empty emoji="🏡" title="هنوز وسیله‌ای ثبت نشده" hint="یخچال، کولر، بویلر و… را ثبت کن تا تاریخ سرویس و گارانتی‌شان یادت بماند." />
+        <p className="text-sm leading-7 text-muted">هنوز وسیله‌ای ثبت نکرده‌ای. یخچال، کولر یا وسایل دیگر را اضافه کن تا تاریخ سرویس و پایان گارانتی آن‌ها یادت بماند.</p>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {sorted.map((h) => {
             const kind = kindOf(h.kind);
             const s = serviceInfo(h);
             const wd = warrantyDays(h);
             return (
-              <article key={h.id} className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
+              <article key={h.id} className="min-w-0 rounded-2xl border border-line bg-surface p-3">
                 <div className="flex items-start gap-3">
                   <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-brand-soft text-2xl">{kind.emoji}</div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-extrabold">{h.name}</div>
+                    <div className="line-clamp-2 font-extrabold">{h.name}</div>
                     <div className="truncate text-xs text-muted">
                       {[h.kind, h.brand, h.model, h.location].filter(Boolean).join(" • ")}
                     </div>
                   </div>
-                  <IconBtn name="edit" label="ویرایش" onClick={() => setEdit(h)} />
+                  <IconBtn name="edit" label={`ویرایش ${h.name}`} onClick={() => setEdit(h)} />
                 </div>
 
                 <div className="mt-3 flex flex-wrap gap-1.5">
@@ -258,7 +261,7 @@ export function HomeItemsSection({ compact = false }: { compact?: boolean } = {}
                   )}
                 </div>
 
-                {h.notes && <p className="mt-2 text-xs leading-6 text-muted">{h.notes}</p>}
+                {h.notes && <p className="mt-2 line-clamp-3 text-xs leading-6 text-muted">{h.notes}</p>}
 
                 {s && (
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-xs text-muted">

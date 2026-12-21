@@ -20,26 +20,29 @@ export function streakOf(days: string[], today = todayISO()) {
   return n;
 }
 
-function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void }) {
+export function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void }) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [emoji, setEmoji] = useState(initial?.emoji ?? "✅");
   const hydrated = useMemo(
-    () => hydrateTemplateData(initial?.title, initial?.details),
+    () => hydrateTemplateData(initial?.templateTitle ?? initial?.title, initial?.details),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const [details, setDetails] = useState<Record<string, string>>(hydrated.details);
-  const meta = getTemplateMeta(title);
+  const schema = initial?.templateTitle ?? title;
+  const meta = getTemplateMeta(schema);
   const preservedUnknown = useMemo(() => extraLegacyToMap(hydrated.extraLegacy), [hydrated.extraLegacy]);
   return (
     <Form
       onSubmit={() => {
-        if (!title.trim()) return;
-        const detailsError = validateTemplateDetails(title, details);
+        if (!title.trim()) return toast("عنوان عادت را وارد کن.");
+        const detailsError = validateTemplateDetails(schema, details);
         if (detailsError) return toast(detailsError);
         const cd = cleanDetails(details, preservedUnknown);
-        if (initial) updateItem("habits", initial.id, { title: title.trim(), emoji, details: cd });
-        else addItem("habits", { title: title.trim(), emoji, days: [], details: cd });
+        const values = { title: title.trim(), emoji, details: cd, templateTitle: meta.matched ? schema : undefined };
+        if (initial) updateItem("habits", initial.id, values);
+        else addItem("habits", { ...values, days: [] });
+        toast("عادت ذخیره شد.");
         onClose();
       }}
       extra={
@@ -63,7 +66,7 @@ function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void 
           <input aria-label="نماد عادت" className={`${inputCls} text-center text-lg`} value={emoji} maxLength={4} onChange={(e) => setEmoji(e.target.value)} />
         </Field>
         <Field label="نام عادت">
-          <input autoFocus required className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input data-autofocus required className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
       </div>
       {meta.matched && (
@@ -75,13 +78,15 @@ function HabitForm({ initial, onClose }: { initial?: Habit; onClose: () => void 
       )}
       <LegacyExtraFields entries={hydrated.extraLegacy} />
       {!initial && (
-        <div className="flex flex-wrap gap-1.5">
-          {SUGGEST.map(([e, t]) => (
-            <button type="button" key={t} onClick={() => (setEmoji(e), setTitle(t))} className="rounded-full border border-line px-3 py-1 text-xs">
-              {e} {t}
-            </button>
-          ))}
-        </div>
+        <Field label="پیشنهادها">
+          <select className={inputCls} value="" onChange={event => {
+            const suggestion = SUGGEST.find(([, t]) => t === event.target.value);
+            if (suggestion) { setEmoji(suggestion[0]); setTitle(suggestion[1]); setDetails({}); }
+          }}>
+            <option value="" disabled>انتخاب یک عادت پیشنهادی</option>
+            {SUGGEST.map(([, t]) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
       )}
     </Form>
   );
@@ -97,9 +102,9 @@ export default function Habits() {
 
   return (
     <div>
-      <PageHeader title="عادت‌ها" sub="هر روز یک قدم کوچک؛ زنجیره‌ات را نشکن 🔥" />
+      <PageHeader title="عادت‌ها" sub="روزهایی را که به عادتت پایبند بودی، علامت بزن." />
       <div className="mb-4 grid grid-cols-2 gap-3">
-        <Stat label="امروز انجام شده" value={`${fa(doneToday)} از ${fa(habits.length)}`} emoji="✅" tone="green" />
+        <Stat label="انجام‌شدهٔ امروز" value={`${fa(doneToday)} از ${fa(habits.length)}`} emoji="✅" tone="green" />
         <Stat label="بهترین زنجیره فعلی" value={`${fa(best)} روز`} emoji="🔥" tone="amber" />
       </div>
       <div className="space-y-3">
@@ -113,11 +118,11 @@ export default function Habits() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-bold">{h.title}</div>
                   <div className="text-xs text-muted">
-                    🔥 {fa(streak)} روز پیاپی · {fa(Math.round((last30 / 30) * 100))}٪ در ۳۰ روز اخیر
+                    {fa(streak)} روز پیاپی · {fa(Math.round((last30 / 30) * 100))}٪ در ۳۰ روز اخیر
                   </div>
-                  <DetailsSummary title={h.title} details={h.details} max={2} />
+                  <DetailsSummary title={h.templateTitle ?? h.title} details={h.details} max={2} />
                 </div>
-                <IconBtn name="edit" label="ویرایش" onClick={() => setEdit(h)} />
+                <IconBtn name="edit" label={`ویرایش ${h.title}`} onClick={() => setEdit(h)} />
               </div>
               <div className="mt-3 grid grid-cols-7 gap-1.5">
                 {week.map((d) => {
@@ -126,9 +131,9 @@ export default function Habits() {
                     <button
                       key={d}
                       onClick={() => toggleHabitDay(h.id, d)}
-                      aria-label={`${formatJalali(d, { weekday: true })}${on ? " — انجام شده" : ""}`}
+                      aria-label={`${h.title}، ${formatJalali(d, { weekday: true })}`}
                       aria-pressed={on}
-                      className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] transition active:scale-90 ${d === today ? "ring-2 ring-brand/50" : ""} ${on ? "bg-emerald-500 text-white" : "bg-surface2 text-muted"}`}
+                      className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] transition active:scale-90 ${d === today ? "ring-2 ring-brand/50" : ""} ${on ? "bg-emerald-700 text-white" : "bg-surface2 text-muted"}`}
                     >
                       <span>{WEEKDAYS_SHORT[weekdayIndex(d)]}</span>
                       {on ? <Icon name="check" className="h-4 w-4" /> : <span className="h-4 w-4 rounded-full border border-current opacity-40" />}
@@ -139,7 +144,7 @@ export default function Habits() {
             </Card>
           );
         })}
-        {!habits.length && <Empty emoji="🌱" title="هنوز عادتی تعریف نکرده‌ای" hint="یک عادت کوچک شروع کن و هر روز تیکش بزن." action={<Btn onClick={() => setEdit(null)}>عادت جدید</Btn>} />}
+        {!habits.length && <Empty icon="target" title="هنوز عادتی تعریف نکرده‌ای" hint="یک عادت کوچک شروع کن و هر روز تیکش بزن." action={<Btn onClick={() => setEdit(null)}>عادت جدید</Btn>} />}
       </div>
       <Fab onClick={() => setEdit(null)} label="عادت جدید" />
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش عادت" : "عادت جدید"}>
