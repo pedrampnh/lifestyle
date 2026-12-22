@@ -360,7 +360,7 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
   const [phase, setPhase] = useState<SheetPhase>(open ? "entering" : "exiting");
   const [render, setRender] = useState(open);
   const [dragging, setDragging] = useState(false);
-  const drag = useRef({ may: false, active: false, decided: false, startY: 0, lastY: 0, lastT: 0, vel: 0 });
+  const drag = useRef({ may: false, active: false, decided: false, startX: 0, startY: 0, lastY: 0, lastT: 0, vel: 0 });
   useOverlayBack(open, requestClose);
   const onCloseRef = useRef(requestClose);
   useEffect(() => {
@@ -373,8 +373,9 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
       setRender(true);
       setPhase("entering");
       edited.current = false;
-      const raf = requestAnimationFrame(() => requestAnimationFrame(() => setPhase("open")));
-      return () => cancelAnimationFrame(raf);
+      let nextFrame = 0;
+      const raf = requestAnimationFrame(() => { nextFrame = requestAnimationFrame(() => setPhase("open")); });
+      return () => { cancelAnimationFrame(raf); cancelAnimationFrame(nextFrame); };
     }
     setPhase("exiting");
     // ترنسفورم درونیِ ژست کشیدن پاک می‌شود تا کلاس فاز خروج از همان نقطه انیمیت شود
@@ -398,12 +399,12 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
       if (backdrop) backdrop.style.opacity = String(Math.max(0, 1 - y / 320));
     };
     const onStart = (e: TouchEvent) => {
-      if (!isMobile()) return;
-      const target = e.target as HTMLElement | null;
+      const target = e.target as Element | null;
+      if (!isMobile() || e.touches.length !== 1 || target?.closest("input, select, textarea, [contenteditable]")) return;
       const onGrip = !!target?.closest("[data-sheet-grip]");
       // نزدیک‌ترین ناحیهٔ اسکرول‌شوندهٔ زیر انگشت را پیدا کن؛ فقط وقتی ژست بسته‌شدن فعال است
       // که آن ناحیه به بالای فهرست رسیده باشد تا با اسکرول داخلی تداخل نکند.
-      let sc: HTMLElement | null = target;
+      let sc = target;
       while (sc && sc !== panel) {
         if (sc.scrollHeight > sc.clientHeight + 2) {
           const oy = getComputedStyle(sc).overflowY;
@@ -412,9 +413,9 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
         sc = sc.parentElement;
       }
       const scroller = sc && sc !== panel ? sc : scrollerRef.current;
-      const atTop = !scroller || scroller.scrollTop <= 0;
+      const atTop = (!scroller || scroller.scrollTop <= 0) && (scrollerRef.current?.scrollTop ?? 0) <= 0;
       const t = e.touches[0];
-      drag.current = { may: onGrip || atTop, active: false, decided: false, startY: t.clientY, lastY: t.clientY, lastT: e.timeStamp, vel: 0 };
+      drag.current = { may: onGrip || atTop, active: false, decided: false, startX: t.clientX, startY: t.clientY, lastY: t.clientY, lastT: e.timeStamp, vel: 0 };
     };
     const onMove = (e: TouchEvent) => {
       const d = drag.current;
@@ -422,7 +423,10 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
       const t = e.touches[0];
       const dy = t.clientY - d.startY;
       if (!d.decided) {
-        if (dy > 8) {
+        const dx = Math.abs(t.clientX - d.startX);
+        if (dx > 8 && dx >= Math.abs(dy)) {
+          d.decided = true;
+        } else if (dy > 8) {
           d.decided = true;
           d.active = true;
           setDragging(true);
@@ -438,7 +442,7 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
       d.lastT = e.timeStamp;
       setOffset(Math.max(0, dy));
     };
-    const onEnd = () => {
+    const onEnd = (e: TouchEvent) => {
       const d = drag.current;
       if (!d.active) {
         d.may = false;
@@ -446,7 +450,7 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
         return;
       }
       const dist = d.lastY - d.startY;
-      const shouldClose = dist > 100 || d.vel > 0.5;
+      const shouldClose = e.type === "touchend" && (dist > 100 || (dist >= 24 && e.timeStamp - d.lastT < 120 && d.vel > 0.5));
       d.active = false;
       d.may = false;
       d.decided = false;
@@ -467,7 +471,8 @@ export function Modal({ open, onClose, title, children, confirmClose }: { open: 
       panel.removeEventListener("touchcancel", onEnd);
       panel.style.transform = "";
     };
-  }, [open]);
+    // A closed sheet mounts its panel after the opening state changes.
+  }, [open, render]);
 
   useLayoutEffect(() => {
     if (!open) return;

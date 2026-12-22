@@ -241,3 +241,74 @@ test("each section and template can resolve its fields", () => {
     assert.ok(fields.hydrateTemplateData(item.title, {}).details);
   }
 });
+
+test("garage shows a single suggestion for each merged service, even under a legacy search", () => {
+  const garage = areas.findArea("garage");
+  const service = garage.templates.find(t => t.id === "garage-service");
+  const all = garage.templates.flatMap(t => t.items);
+  const cases = [
+    ["تعويض شمع", "تعویض شمع و وایر"],
+    ["واير شمع", "تعویض شمع و وایر"],
+    ["تعویض فیلتر روغن", "تعویض روغن موتور و فیلتر روغن"],
+    ["تعویض لنت ترمز عقب", "بازدید لنت ترمز"],
+    ["تعویض لنت ترمز جلو", "بازدید لنت ترمز"],
+    ["سرویس گیربکس اتوماتیک (روغن و فیلتر)", "سرویس گیربکس (روغن و فیلتر)"],
+    ["تعویض تسمه دینام", "تعویض تسمه دینام و هرزگرد"],
+    ["تست باتری و برق خودرو", "تست باتری و دینام"],
+    ["تعویض برف‌پاک‌کن", "تعویض تیغه برف‌پاک‌کن"],
+  ];
+  for (const [query, expected] of cases) {
+    assert.deepEqual(all.filter(item => areas.matchesTemplateSearch(item, validators.searchKey(query))).map(item => item.title), [expected]);
+  }
+  assert.deepEqual(all.filter(item => areas.matchesTemplateSearch(item, validators.searchKey("وایر"))).map(item => item.title), ["تعویض شمع و وایر"]);
+  const uniqueKeys = new Set(all.map(item => validators.searchKey(item.title)));
+  assert.equal(uniqueKeys.size, all.length);
+  assert.ok(service.items.every(item => item.type === "periodic" && (item.intervalKm > 0 || item.intervalDays > 0)));
+  assert.deepEqual(areas.getVehiclePeriodicTemplates().map(item => item.title), service.items.map(item => item.title));
+  assert.deepEqual(fields.fieldsForTitle("تعویض شمع و وایر").find(field => field.key === "parts").options, ["فقط شمع", "فقط وایر", "شمع و وایر"]);
+});
+
+test("condition-based garage jobs resolve only to repair templates with no recurring interval", () => {
+  const garage = areas.findArea("garage");
+  for (const title of [
+    "تعویض کوئل", "تعویض واتر پمپ", "سرویس انژکتور و دریچه گاز", "تعویض دیسک ترمز",
+    "تعویض کمک‌فنر", "سرویس جلوبندی و سیبک", "تعویض بلبرینگ چرخ", "تعویض ترموستات",
+    "شارژ گاز کولر", "تعویض باتری", "تعویض لاستیک‌ها", "تعویض دیسک و صفحه کلاچ", "تعویض گردگیر پلوس",
+  ]) {
+    const entries = garage.templates.flatMap(tab => tab.items.filter(it => areas.matchesTemplateTitle(it, title)).map(it => ({ tab, it })));
+    assert.equal(entries.length, 1, title);
+    const [{ tab, it }] = entries;
+    assert.equal(tab.id, "garage-repair", title);
+    assert.equal(it.kind, "repair", title);
+    assert.ok(!("intervalKm" in it) && !("intervalDays" in it), title);
+  }
+});
+
+test("legacy garage reminders still match merged presets and survive a backup round trip", () => {
+  const garage = areas.findArea("garage");
+  const vehicleId = addItem("vehicles", { name: "خودروی من", odometer: 20000 });
+  const legacy = [
+    { vehicleId, title: "شمع خودروی من", templateTitle: "تعویض شمع", intervalKm: 20000, lastKm: 15000, details: { code: "NGK" } },
+    { vehicleId, title: "تعویض ترموستات", intervalDays: 365, lastDate: "2025-03-01", details: { temp: "82" } },
+  ];
+  const [sparkId, thermostatId] = legacy.map(p => addItem("periodic", p));
+  const txnId = addItem("txns", { type: "expense", amount: 350000, date: "2025-02-28", category: "خودرو" });
+  const logId = addItem("logs", { vehicleId, title: "تعویض وایر شمع", kind: "service", date: "2025-02-28", txnId, details: { quality: "فابریک" } });
+  importData(exportData());
+
+  const spark = getState().periodic.find(p => p.id === sparkId);
+  const merged = areas.getVehiclePeriodicTemplates().find(t => t.title === "تعویض شمع و وایر");
+  assert.ok(areas.matchesTemplateTitle(merged, spark.templateTitle));
+  assert.equal(spark.title, legacy[0].title);
+  assert.equal(spark.intervalKm, legacy[0].intervalKm);
+  assert.equal(fields.hydrateTemplateData(spark.templateTitle, spark.details).details.code, "NGK");
+  const thermostat = getState().periodic.find(p => p.id === thermostatId);
+  assert.equal(areas.resolveItemAreaTab(garage, "periodic", thermostat), "garage-service");
+  assert.equal(thermostat.intervalDays, legacy[1].intervalDays);
+  assert.equal(store.periodicInfo(thermostat, undefined, "2026-03-02").status, "overdue");
+  assert.equal(areas.resolveItemAreaTab(garage, "task", { title: "تست باتری و برق خودرو" }), "garage-winter");
+  const log = getState().logs.find(l => l.id === logId);
+  assert.equal(log.txnId, txnId);
+  assert.equal(log.kind, "service");
+  assert.equal(fields.hydrateTemplateData(log.title, log.details).details.quality, "فابریک");
+});

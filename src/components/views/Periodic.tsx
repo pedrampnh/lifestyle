@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { addItem, periodicInfo, removeItem, updateItem, useData, type Periodic, type Vehicle } from "@/lib/store";
-import { getGeneralPeriodicTemplates, getVehiclePeriodicTemplates, type PeriodicTemplateEntry } from "@/lib/areas";
+import { getGeneralPeriodicTemplates, getVehiclePeriodicTemplates, matchesTemplateTitle, type PeriodicTemplateEntry } from "@/lib/areas";
 import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, Modal, NumInput, PageHeader, Progress, confirmDelete, inputCls, money, toast } from "../ui";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
@@ -39,7 +39,7 @@ function DoneForm({ p, vehicle, onClose }: { p: Periodic; vehicle?: Vehicle; onC
         if (km !== undefined && p.lastKm !== undefined && km < p.lastKm) return toast("کارکرد از سرویس قبلی کمتر است.");
         updateItem("periodic", p.id, { lastDate: d, lastKm: vehicle ? km : p.lastKm });
         if (vehicle) {
-          const logId = addItem("logs", { vehicleId: vehicle.id, kind: "service", title: p.title, emoji: p.emoji, date: d, km, cost, place: place || undefined, notes: note || undefined });
+          const logId = addItem("logs", { vehicleId: vehicle.id, kind: "service", title: p.title, templateTitle: p.templateTitle, emoji: p.emoji, date: d, km, cost, place: place || undefined, notes: note || undefined });
           if (cost && toMoney) {
             const txnId = addItem("txns", { type: "expense", amount: cost, category: "خودرو", date: d, note: p.title });
             updateItem("logs", logId, { txnId });
@@ -261,7 +261,7 @@ function TemplatePicker({ vehicleId, existing, onClose, onManual }: { vehicleId:
       <p className="text-xs text-muted">موارد موردنظر را انتخاب کن؛ بعداً می‌توانی دوره و آخرین تاریخ را ویرایش کنی.</p>
       <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
         {tpl.map((t) => {
-          const has = existing.includes(t.title);
+          const has = existing.some((title) => matchesTemplateTitle(t, title));
           const on = sel.includes(t.title);
           return (
             <button
@@ -288,10 +288,11 @@ function TemplatePicker({ vehicleId, existing, onClose, onManual }: { vehicleId:
         className="w-full"
         disabled={!sel.length}
         onClick={() => {
-          tpl.filter((t) => sel.includes(t.title)).forEach((t) =>
-            addItem("periodic", { vehicleId, title: t.title, emoji: t.emoji, intervalKm: vehicleId ? t.km : undefined, intervalDays: t.days ?? (vehicleId ? undefined : 365), lastDate: todayISO(), lastKm: v?.odometer }),
+          const chosen = tpl.filter((t) => sel.includes(t.title) && !existing.some((title) => matchesTemplateTitle(t, title)));
+          chosen.forEach((t) =>
+            addItem("periodic", { vehicleId, title: t.title, templateTitle: t.title, emoji: t.emoji, intervalKm: vehicleId ? t.km : undefined, intervalDays: t.days ?? (vehicleId ? undefined : 365), lastDate: todayISO(), lastKm: v?.odometer }),
           );
-          toast(`${fa(sel.length)} مورد اضافه شد`);
+          toast(`${fa(chosen.length)} مورد اضافه شد`);
           onClose();
         }}
       >
@@ -408,7 +409,7 @@ export function PeriodicList({ vehicleId, onOpenTemplates }: { vehicleId: string
       </Modal>
       {!onOpenTemplates && (
         <Modal open={tplOpen} onClose={() => setTplOpen(false)} title="افزودن سرویس">
-          {tplOpen && <TemplatePicker vehicleId={vehicleId} existing={items.map((i) => i.p.title)} onClose={() => setTplOpen(false)} onManual={() => { setTplOpen(false); setEdit(null); }} />}
+          {tplOpen && <TemplatePicker vehicleId={vehicleId} existing={items.map(({ p }) => p.templateTitle ?? p.title)} onClose={() => setTplOpen(false)} onManual={() => { setTplOpen(false); setEdit(null); }} />}
         </Modal>
       )}
     </div>

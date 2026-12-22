@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { addItem, getState, setSettings, updateItem, useStore, type Priority, type Repeat } from "@/lib/store";
-import { GARAGE_REPAIR_GROUPS, GARAGE_SERVICE_GROUPS, type Area, type AreaTemplate, type AreaTemplateItem } from "@/lib/areas";
+import { GARAGE_REPAIR_GROUPS, GARAGE_SERVICE_GROUPS, matchesTemplateSearch, matchesTemplateTitle, type Area, type AreaTemplate, type AreaTemplateItem } from "@/lib/areas";
 import { isLicenseTitle, NEW_LICENSE_VALIDITY_YEARS } from "@/lib/date-rules";
 import { fa, formatJalali, todayISO } from "@/lib/jalali";
 import { vehicleTitle } from "@/lib/vehicles";
@@ -183,7 +183,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   const existingCountOf = (it: AreaTemplateItem, vehId: string): number => {
     const ov = data.settings.areaOverrides;
     const inArea = (id: string, fallback: boolean) => (ov[id] ? ov[id] === area.id : fallback);
-    const matchTitle = (x: { title: string; templateTitle?: string }) => (x.templateTitle ?? x.title) === it.title;
+    const matchTitle = (x: { title: string; templateTitle?: string }) => matchesTemplateTitle(it, x.templateTitle ?? x.title);
     if (isGarage && it.type === "repair") {
       return data.logs.filter(
         (l) =>
@@ -230,7 +230,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   /* با خالی بودن جستجو فقط موارد تب فعلی، وگرنه همهٔ موارد این بخش نمایش داده می‌شوند */
   const all = useMemo<Entry[]>(() => area.templates.flatMap(tab => tab.items.map(it => ({ tab, it }))), [area]);
   const needle = searchKey(query);
-  const entries = all.filter(({ tab, it }) => needle ? searchKey(it.title).includes(needle) : tab === template);
+  const entries = all.filter(({ tab, it }) => needle ? matchesTemplateSearch(it, needle) : tab === template);
 
   /* مواردی که قبلاً ثبت شده‌اند در فهرست انتخاب‌شده نمایش داده می‌شوند و دوباره افزوده نمی‌شوند.
    * تکرار تعمیرات از روی آیکون همان ردیف در فهرست تعمیرات انجام می‌شود. */
@@ -254,11 +254,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
   }, [all, needle, vehicleId, data]);
 
   const toggle = (key: string) => {
-    let selecting = false;
-    setSelected((prev) => {
-      selecting = !prev.includes(key);
-      return selecting ? [...prev, key] : prev.filter((x) => x !== key);
-    });
+    const selecting = !selected.includes(key);
+    setSelected((prev) => selecting ? [...prev, key] : prev.filter((x) => x !== key));
     // انتخاب هر مورد، فرم جزئیات همان مورد را زیرش باز می‌کند (گام‌به‌گام و خلوت)
     setEditing((cur) => (selecting ? key : cur === key ? null : cur));
   };
@@ -324,8 +321,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
               vehicleId: vehicle.id,
               title,
               emoji: o.emoji ?? it.emoji,
-              intervalKm: o.intervalKm ?? it.intervalKm,
-              intervalDays: o.intervalDays ?? it.intervalDays,
+              intervalKm: (o.intervalKm ?? it.intervalKm) || undefined,
+              intervalDays: (o.intervalDays ?? it.intervalDays) || undefined,
               lastDate: o.lastDate ?? today,
               lastKm: o.lastKm ?? vehicle.odometer,
               areaTab: tab.id,
@@ -336,7 +333,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
             id = addItem("periodic", {
               title,
               emoji: o.emoji ?? it.emoji,
-              intervalDays: o.intervalDays ?? it.intervalDays,
+              intervalDays: (o.intervalDays ?? it.intervalDays) || undefined,
               lastDate: o.lastDate ?? today,
               areaTab: tab.id,
               templateTitle: it.title,
@@ -549,7 +546,7 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
           </button>
         </div>
       ) : (
-        <p className="text-xs text-muted">همهٔ موارد قبلاً اضافه شده‌اند.</p>
+        entries.length > 0 && <p className="text-xs text-muted">همهٔ موارد قبلاً اضافه شده‌اند.</p>
       )}
 
       <div className="max-h-[52vh] space-y-1.5 overflow-y-auto overscroll-contain pl-0.5">
@@ -558,7 +555,8 @@ function TemplateItemsEditor({ area, template, query, preferredVehicleId, onClos
           const prev = entries[idx - 1];
           const grp = "group" in it ? it.group : undefined;
           const prevGrp = prev && "group" in prev.it ? prev.it.group : undefined;
-          const grpMeta = grp ? (GARAGE_REPAIR_GROUPS.find((g) => g.id === grp) ?? GARAGE_SERVICE_GROUPS.find((g) => g.id === grp)) : undefined;
+          const groupList = it.type === "periodic" ? GARAGE_SERVICE_GROUPS : GARAGE_REPAIR_GROUPS;
+          const grpMeta = grp ? groupList.find((g) => g.id === grp) : undefined;
           const groupHeader = grp && grpMeta && (!prev || prev.tab.id !== tab.id || prev.it.type !== it.type || prevGrp !== grp) ? grpMeta : undefined;
           const has = isAlreadyAdded(it, vehicleId);
           const locked = has;
@@ -768,7 +766,7 @@ function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTem
           group: G_DATES,
           node: (
             <Field label={meta.coreIntervalDaysLabel}>
-              <NumInput value={o.intervalDays ?? it.intervalDays} onChange={(n) => onPatch({ intervalDays: n })} suffix="روز" money={false} />
+              <NumInput value={(o.intervalDays ?? it.intervalDays) || undefined} onChange={(n) => onPatch({ intervalDays: n ?? 0 })} suffix="روز" money={false} />
             </Field>
           ),
         },
@@ -779,7 +777,7 @@ function ItemEditor({ it, o, onPatch, isGarage, vehicleOdometer }: { it: AreaTem
                 group: G_DATES,
                 node: (
                   <Field label="هر چند کیلومتر؟">
-                    <NumInput value={o.intervalKm ?? it.intervalKm} onChange={(n) => onPatch({ intervalKm: n })} suffix="km" />
+                    <NumInput value={(o.intervalKm ?? it.intervalKm) || undefined} onChange={(n) => onPatch({ intervalKm: n ?? 0 })} suffix="کیلومتر" />
                   </Field>
                 ),
               },
