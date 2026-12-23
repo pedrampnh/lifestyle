@@ -292,6 +292,12 @@ export default function TemplatePicker({
         });
       }
     }
+    /* تب‌های تک‌گروه (مثل «نگهداری و ظاهر» و «خسارت و اسناد») فقط عنوان دسته را در ستون کناری دارند؛
+       سرگروه تکراری داخل فهرست را نمایش نمی‌دهیم */
+    const uniqueGroups = new Set(groups.map((g) => g.id).filter(Boolean));
+    if (uniqueGroups.size <= 1) {
+      return [{ id: "", label: "", emoji: "", items: entries }];
+    }
     return groups;
   }, [entries]);
 
@@ -813,7 +819,7 @@ export default function TemplatePicker({
             {/* هشدار ثبت خودرو در گاراژ در صورت نبودن هیچ خودرویی */}
             {isGarage && data.vehicles.length === 0 && template.items.some((x) => x.type === "periodic") && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-300">
-                برای افزودن سرویس‌های دوره‌ای به خودرو، ابتدا یک خودرو در گاراژ ثبت کن. تعمیرات و سایر موارد را می‌توانی بدون خودرو هم ثبت کنی.
+                برای افزودن سرویس‌های دوره‌ای به خودرو، ابتدا یک خودرو در گاراژ ثبت کن. تعمیرات و نگهداری نیز قابل ثبت بدون خودرو هستند.
               </div>
             )}
 
