@@ -170,22 +170,11 @@ export default function TemplatePicker({
   const [newCardMode, setNewCardMode] = useState(false);
 
   const template = area.templates.find((t) => t.id === templateId) ?? area.templates[0];
-  const allowUnassigned = template?.id === "garage-repair" || template?.id === "garage-other";
-
-  const [rawVehicleId, setRawVehicleId] = useState(() => {
-    if (!isGarage) return "";
-    if (preferredVehicleId && data.vehicles.some((v) => v.id === preferredVehicleId)) return preferredVehicleId;
-    if (allowUnassigned) return "";
-    return data.vehicles[data.vehicles.length - 1]?.id ?? "";
-  });
-
-  /* اگر کاربر از تب «تعمیرات» (بدون خودرو) به «سرویس‌های دوره‌ای» برود، خودروی معتبر جایگزین می‌شود */
-  const fallbackVehicleId =
-    (preferredVehicleId && data.vehicles.some((v) => v.id === preferredVehicleId) ? preferredVehicleId : undefined) ??
-    data.vehicles[data.vehicles.length - 1]?.id ??
-    "";
-  const vehicleId = isGarage ? (rawVehicleId || (allowUnassigned ? "" : fallbackVehicleId)) : "";
-  const vehicle = isGarage ? data.vehicles.find((v) => v.id === vehicleId) : undefined;
+  /* خودرو همان خودرویی است که صفحه‌اش باز است (Cars آن را می‌فرستد)؛ داخل این پنجره انتخابگر جدا نداریم */
+  const vehicle = isGarage
+    ? (data.vehicles.find((v) => v.id === preferredVehicleId) ?? data.vehicles[data.vehicles.length - 1])
+    : undefined;
+  const vehicleId = vehicle?.id ?? "";
 
   const listRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -277,9 +266,6 @@ export default function TemplatePicker({
   const selectedCount = chosen.length;
   const visibleSelectedCount = selectableKeys.filter((k) => selected.includes(k)).length;
   const allSelected = selectableKeys.length > 0 && visibleSelectedCount === selectableKeys.length;
-  const hasVehicleBound =
-    isGarage && [...entries, ...chosen].some(({ it }) => ["periodic", "date", "repair"].includes(it.type));
-
   const selectedByTab = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const { tab } of chosen) counts[tab.id] = (counts[tab.id] ?? 0) + 1;
@@ -318,14 +304,6 @@ export default function TemplatePicker({
   const openEditor = (key: string) => {
     setSelected((prev) => (prev.includes(key) ? prev : [...prev, key]));
     setEditing((cur) => (cur === key ? null : key));
-  };
-
-  const handleVehicleChange = (next: string) => {
-    if (selectedCount && !window.confirm("با تغییر خودرو انتخاب‌ها و مقادیر تنظیم‌شده پاک می‌شوند. ادامه می‌دهی؟")) return;
-    setRawVehicleId(next);
-    setSelected([]);
-    setOverrides({});
-    setEditing(null);
   };
 
   const apply = () => {
@@ -735,34 +713,6 @@ export default function TemplatePicker({
               );
             })}
 
-            {/* انتخابگر خودرو در پایین ستون کناری (فقط گاراژ) */}
-            {isGarage && hasVehicleBound && data.vehicles.length > 0 && (
-              <div className="mt-auto rounded-xl border border-line bg-surface p-2.5">
-                <label className="block">
-                  <span className="mb-1.5 flex items-center gap-1 text-[11px] font-bold text-muted">
-                    <Icon name="car" className="h-3.5 w-3.5" /> خودرو
-                  </span>
-                  <select
-                    aria-label="خودرو"
-                    value={vehicleId}
-                    onChange={(e) => handleVehicleChange(e.target.value)}
-                    className="min-h-9 w-full rounded-lg border border-line bg-surface2/70 px-2.5 text-xs font-semibold text-ink outline-none focus:border-brand"
-                  >
-                    {allowUnassigned && <option value="">بدون خودرو (عمومی)</option>}
-                    {data.vehicles.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {vehicleTitle(v)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {vehicle && (
-                  <div className="num mt-1.5 truncate px-0.5 text-[10.5px] text-muted">
-                    کارکرد فعلی: {money(vehicle.odometer)} km
-                  </div>
-                )}
-              </div>
-            )}
           </aside>
         )}
 
@@ -808,28 +758,6 @@ export default function TemplatePicker({
                   </button>
                 );
               })}
-            </div>
-          )}
-
-          {/* انتخابگر فشردهٔ خودرو در موبایل (فقط گاراژ) */}
-          {isGarage && hasVehicleBound && data.vehicles.length > 0 && (
-            <div className="flex shrink-0 items-center gap-2 border-b border-line/70 bg-surface2/30 px-3.5 py-1.5 md:hidden">
-              <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-muted">
-                <Icon name="car" className="h-3.5 w-3.5" /> خودرو:
-              </span>
-              <select
-                aria-label="خودرو"
-                value={vehicleId}
-                onChange={(e) => handleVehicleChange(e.target.value)}
-                className="min-h-8 flex-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-brand"
-              >
-                {allowUnassigned && <option value="">بدون خودرو (عمومی)</option>}
-                {data.vehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {vehicleTitle(v)}
-                  </option>
-                ))}
-              </select>
             </div>
           )}
 
