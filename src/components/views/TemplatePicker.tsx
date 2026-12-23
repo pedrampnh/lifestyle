@@ -1002,52 +1002,14 @@ export default function TemplatePicker({
         </div>
       </div>
 
-      {/* ── نوار عمل تک‌خطی و چسبان پایین پنجره ───────────────────── */}
-      <div className="safe-b flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-3.5 py-2.5 sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span
-            className={`num grid h-8 min-w-8 shrink-0 place-items-center rounded-lg px-2 text-xs font-extrabold ${
-              selectedCount > 0 ? "bg-brand-soft text-brand" : "bg-surface2 text-muted"
-            }`}
-          >
-            {fa(selectedCount)}
-          </span>
-          <div className="min-w-0 leading-4">
-            <span className="block truncate text-xs font-semibold text-ink">
-              {selectedCount > 0 ? "مورد انتخاب شده" : "موردی انتخاب نشده"}
-            </span>
-            {selectedCount > visibleSelectedCount ? (
-              <span className="block truncate text-[10.5px] text-muted">
-                {fa(selectedCount - visibleSelectedCount)} مورد در دسته‌های دیگر
-              </span>
-            ) : null}
-          </div>
-          {selectedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelected([]);
-                setEditing(null);
-              }}
-              className="shrink-0 text-[11px] font-semibold text-muted underline-offset-2 hover:text-ink hover:underline"
-            >
-              پاک‌کردن
-            </button>
-          )}
-        </div>
-
+      {/* ── نوار عمل پایین پنجره: افزودن سمت راست، پاک‌کردن سمت چپ ───── */}
+      <div className="safe-b flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-line bg-surface px-3.5 py-2.5 sm:px-4">
+        {/* در چیدمان راست‌به‌چپ، اولین گروه سمت راست قرار می‌گیرد؛ دکمهٔ افزودن هم اولین دکمه است */}
         <div className="flex shrink-0 items-center gap-2">
-          {manualAllowed && (
-            <Btn v="ghost" s="sm" onClick={triggerManual}>
-              <Icon name="plus" className="h-4 w-4" />
-              <span>ثبت دستی</span>
-            </Btn>
-          )}
-
           <Btn
             s="sm"
             disabled={selectedCount === 0}
-            className="min-h-10 px-4"
+            className="min-h-10 px-5 text-[13px]"
             onClick={(e) => {
               const invalid = e.currentTarget
                 .closest('[role="dialog"]')
@@ -1065,7 +1027,27 @@ export default function TemplatePicker({
               <span>افزودن</span>
             )}
           </Btn>
+
+          {manualAllowed && (
+            <Btn v="ghost" s="sm" onClick={triggerManual}>
+              <Icon name="plus" className="h-4 w-4" />
+              <span>ثبت دستی</span>
+            </Btn>
+          )}
         </div>
+
+        {selectedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelected([]);
+              setEditing(null);
+            }}
+            className="shrink-0 rounded-lg px-2 py-1 text-[11.5px] font-semibold text-muted underline-offset-2 transition hover:text-red-500 hover:underline"
+          >
+            پاک‌کردن انتخاب‌ها
+          </button>
+        )}
       </div>
     </div>
   );
