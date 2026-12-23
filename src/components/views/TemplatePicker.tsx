@@ -247,16 +247,6 @@ export default function TemplatePicker({
     return counts;
   }, [chosen]);
 
-  const frequent = useMemo(() => {
-    if (needle) return [];
-    return all
-      .map((e) => ({ ...e, count: existingCountOf(e.it, vehicleId) }))
-      .filter((e) => e.count > 0 && !isLocked(e.it))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 6);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, needle, vehicleId, data]);
-
   const groupedEntries = useMemo(() => {
     const groups: { id: string; label: string; emoji: string; items: Entry[] }[] = [];
     for (const entry of entries) {
@@ -819,38 +809,6 @@ export default function TemplatePicker({
                   <Icon name="plus" className="h-4 w-4" /> باز کردن فرم ثبت سند
                 </Btn>
               </div>
-            )}
-
-            {/* پرتکرارها (فشرده) */}
-            {frequent.length > 0 && (
-              <section aria-label="پرتکرارها" className="pb-0.5">
-                <div className="mb-1 flex items-center gap-1 px-0.5 text-[11px] font-bold text-muted">
-                  <Icon name="flame" className="h-3.5 w-3.5" /> پرتکرارهای شما
-                </div>
-                <div className="no-scrollbar -mx-0.5 flex gap-1.5 overflow-x-auto px-0.5 pb-0.5">
-                  {frequent.map(({ tab, it, count }) => {
-                    const key = itemKey(tab.id, it);
-                    const on = selected.includes(key);
-                    return (
-                      <button
-                        key={`fq-${key}`}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() => toggle(key)}
-                        className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition active:scale-95 ${
-                          on
-                            ? "border-brand bg-brand-soft text-brand"
-                            : "border-line bg-surface text-ink hover:border-brand/50"
-                        }`}
-                      >
-                        <span aria-hidden>{("emoji" in it && it.emoji) || "📌"}</span>
-                        <span className="max-w-32 truncate">{it.title}</span>
-                        <span className="num rounded-full bg-surface2 px-1.5 text-[10px] text-muted">{fa(count)}×</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
             )}
 
             {/* حالت خالی جستجو */}
