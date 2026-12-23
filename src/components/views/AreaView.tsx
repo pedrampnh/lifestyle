@@ -462,7 +462,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
   const [picker, setPicker] = useState<{ templateId: string; vehicleId?: string } | null>(null);
   const [quickAdd, setQuickAdd] = useState<{ tabId?: string; kind?: AreaTemplateItem["type"] } | null>(null);
   /* ثبت دستیِ موارد وابسته به خودرو (سرویس، سند، تعمیر) با همان فرم‌های اختصاصی */
-  const [garageForm, setGarageForm] = useState<{ kind: "log" | "periodic" | "date"; vehicleId: string; mode?: "repair" | "other" } | null>(null);
+  const [garageForm, setGarageForm] = useState<{ kind: "log" | "periodic" | "date"; vehicleId: string; mode?: "repair" | "other"; areaTab?: string } | null>(null);
   const [documentForm, setDocumentForm] = useState<PersonalDocumentFormState | null>(null);
   const [inspectEntity, setInspectEntity] = useState<
     | { kind: "task"; item: Task }
@@ -495,11 +495,13 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
       return;
     }
     // تعمیرات و سایر مانند سرویس‌های عمومی، بدون خودرو هم قابل ثبت دستی هستند.
-    if (area.id === "garage" && (templateId === "garage-repair" || templateId === "garage-other")) {
+    const isOther = ["garage-care", "garage-gear", "garage-legal"].includes(templateId);
+    if (area.id === "garage" && (templateId === "garage-repair" || isOther)) {
       setGarageForm({
         kind: "log",
         vehicleId: vehicleId ?? data.vehicles[data.vehicles.length - 1]?.id ?? "",
-        mode: templateId === "garage-other" ? "other" : "repair",
+        mode: isOther ? "other" : "repair",
+        areaTab: isOther ? templateId : undefined,
       });
       return;
     }
@@ -1230,7 +1232,7 @@ export default function AreaView({ areaId }: { areaId: AreaId }) {
               return (
                 <LogForm
                   vehicle={v ?? null}
-                  prefill={{ title: "", kind: garageForm.mode ?? "repair", vehicleId: v?.id ?? "" }}
+                  prefill={{ title: "", kind: garageForm.mode ?? "repair", vehicleId: v?.id ?? "", areaTab: garageForm.areaTab }}
                   onClose={() => setGarageForm(null)}
                 />
               );

@@ -2,18 +2,16 @@
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { addItem, dateDaysLeft, periodicInfo, removeItem, updateItem, useData, type LogEntry, type Vehicle } from "@/lib/store";
-import { findArea, templateTabLabel } from "@/lib/areas";
+import { findArea, templateTabLabel, GARAGE_OTHER_TEMPLATES, matchesTemplateTitle } from "@/lib/areas";
 import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, fileToResizedDataUrl, vehicleTitle } from "@/lib/vehicles";
-import { PHOTO_FAILED_MESSAGE, trackGeneration, useGenerating } from "@/lib/garage-image";
-import { resolveAutomaticCarPhoto, resolveManualRealCarPhoto, styleVehiclePhoto } from "@/lib/car-photo-service";
-import { CAR_TEMPLATES, DEFAULT_CAR_TEMPLATE, type CarTemplateId } from "@/lib/car-templates";
+import { PHOTO_FAILED_MESSAGE, useGenerating } from "@/lib/garage-image";
+import { cancelCarPhotoJobs, generateCarPhoto, isCutout, saveOwnCarPhoto } from "@/lib/car-studio";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
 import { GarageHero } from "./GarageHero";
-import carCutoutUrl from "@/assets/car-cutout.webp";
-import { isValidVin, safeHttpUrl, toLatinDigits } from "@/lib/validators";
+import { isValidVin, toLatinDigits } from "@/lib/validators";
 import { DetailsSummary, LegacyExtraFields, UnifiedTemplateFields, type GroupExtra } from "../ItemFields";
 import {
   G_DATES,
@@ -29,19 +27,25 @@ import {
 
 const KIND_EMOJI = { service: "🛠️", repair: "🔩", other: "📝" } as const;
 
-/* بعد از ثبت یا تغییر خودرو، اول عکس واقعی همان مدل پیدا می‌شود؛ AI فقط با دکمهٔ جداگانه است */
+/* دسته‌های «سایر» گاراژ: هر ثبت با تب ذخیره‌شده یا عنوان الگو در دستهٔ خودش می‌نشیند */
+export const GARAGE_OTHER_TABS = ["garage-care", "garage-gear", "garage-legal"];
+function otherTabOf(log: LogEntry & { areaTab?: string }) {
+  if (log.areaTab && GARAGE_OTHER_TABS.includes(log.areaTab)) return log.areaTab;
+  const match = GARAGE_OTHER_TEMPLATES.find((t) => matchesTemplateTitle(t, log.templateTitle ?? log.title));
+  return `garage-${match?.group ?? "legal"}`;
+}
+
+/* بعد از ثبت خودرو یا تغییر سازنده/مدل/رنگ، عکس تازه ساخته و از پس‌زمینه جدا می‌شود */
 async function autoPhoto(id: string, v: { name: string; brand?: string; brandEn?: string; model?: string; color?: string; year?: string }) {
   try {
-    const p = await trackGeneration(id, resolveAutomaticCarPhoto(v));
-    updateItem("vehicles", id, { photoUrl: p.url, photoSource: p.source, photoQuery: p.query, photoProvider: p.provider });
-    toast(p.editWarning ? p.editWarning : p.provider === "ai" ? "عکس خودرو با رنگ دلخواه آماده شد ✨" : "عکس واقعی همین مدل پیدا و ثبت شد 📸");
+    const result = await generateCarPhoto(id, v);
+    toast(result.warning ?? (result.cut ? "عکس خودرو آماده شد ✨" : "عکس پیدا شد، ولی پس‌زمینه‌اش جدا نشد."));
   } catch (error) {
     toast(error instanceof Error ? error.message : PHOTO_FAILED_MESSAGE);
   }
 }
 
 export function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle; onClose: () => void; onCreated?: (id: string) => void }) {
-  const [findPhoto, setFindPhoto] = useState(false);
   const knownBrand = BRANDS.some((b) => b.fa === initial?.brand);
   const knownColor = COLORS.some((c) => c.fa === initial?.color);
   const generatedName = [initial?.brand, initial?.model].filter(Boolean).join(" ");
@@ -97,7 +101,9 @@ export function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle
         }
         onClose();
         toast("خودرو ذخیره شد.");
-        if (findPhoto && (data.brandEn || data.model || data.name)) void autoPhoto(id, data);
+        const looksChanged = !initial || initial.brand !== data.brand || initial.model !== data.model || initial.color !== data.color;
+        // عکسی که خود کاربر گذاشته با تغییر مشخصات جایگزین نمی‌شود
+        if (looksChanged && initial?.photoProvider !== "manual" && (data.brandEn || data.model)) void autoPhoto(id, data);
       }}
       extra={
         initial && (
@@ -223,161 +229,91 @@ export function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle
       <Field label="یادداشت">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="بیمه‌نامه، نمایندگی، توضیح…" />
       </Field>
-      <label className="flex items-start gap-2 text-sm leading-6">
-        <input className="mt-1 size-4 shrink-0" type="checkbox" checked={findPhoto} onChange={e => setFindPhoto(e.target.checked)} />
-        <span>جستجوی آنلاین عکس پس از ثبت
-          <span className="block text-xs leading-5 text-muted">برای جستجو، مشخصات مدل و رنگ به سرویس عکس فرستاده می‌شود. عکس فعلی فقط در صورت موفقیت جایگزین می‌شود.</span>
-        </span>
-      </label>
+      <p className="text-xs leading-5 text-muted">عکس خودرو از روی سازنده، مدل و رنگ ساخته می‌شود؛ همین مشخصات به سرویس عکس فرستاده می‌شود.</p>
     </Form>
   );
 }
 
-/* مدیریت عکس گاراژ: جستجوی دوباره، آدرس دلخواه، آپلود فایل یا حذف */
+/* مدیریت عکس خودرو: ساخت با هوش مصنوعی، آپلود عکس خود کاربر یا حذف */
 function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
   const [message, setMessage] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
-  const [templateId, setTemplateId] = useState<CarTemplateId>(DEFAULT_CAR_TEMPLATE);
-  const hasPhoto = !!vehicle.photoUrl;
   const generatingNow = useGenerating(vehicle.id);
   const working = busy || generatingNow;
 
-  const applyTemplate = async () => {
+  const run = async (text: string, task: () => Promise<{ cut: boolean; warning?: string }>) => {
     setBusy(true);
-    setMessage("در حال آماده‌سازی عکس خودرو با رنگ و محیط انتخابی…");
+    setMessage(text);
     try {
-      const p = await trackGeneration(vehicle.id, styleVehiclePhoto(vehicle, templateId));
-      updateItem("vehicles", vehicle.id, { photoUrl: p.url, photoSource: p.source, photoQuery: p.query, photoProvider: p.provider });
-      toast("عکس خودرو آماده شد ✨");
+      const result = await task();
+      toast(result.warning ?? (result.cut ? "عکس خودرو آماده شد ✨" : "عکس ثبت شد، ولی پس‌زمینه‌اش جدا نشد."));
       onClose();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "تغییر رنگ و محیط انجام نشد؛ دوباره تلاش کن.");
+      setMessage(error instanceof Error ? error.message : PHOTO_FAILED_MESSAGE);
     } finally {
       setBusy(false);
     }
   };
 
-  const search = async () => {
-    setBusy(true);
-    setMessage("در حال دریافت عکس واقعی همین مدل…");
-    try {
-      const p = await trackGeneration(vehicle.id, resolveManualRealCarPhoto(vehicle));
-      if (p) {
-        updateItem("vehicles", vehicle.id, { photoUrl: p.url, photoSource: p.source, photoQuery: p.query, photoProvider: p.provider });
-        toast("عکس واقعی خودرو ثبت شد 📸");
-        onClose();
-      } else {
-        setMessage("عکس دقیق این مدل پیدا نشد؛ می‌توانی عکس خودرو را از دستگاه انتخاب کنی.");
-      }
-    } catch {
-      setMessage("جستجوی اینترنتی در دسترس نیست. اتصال را بررسی کن یا عکس را از دستگاه انتخاب کن.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const generate = () => run("در حال ساخت عکس و جدا کردن پس‌زمینه…", () => generateCarPhoto(vehicle.id, vehicle));
 
   const saveUrl = () => {
     const v = url.trim();
     if (!/^https?:\/\//.test(v)) return toast("آدرس باید با http:// یا https:// شروع شود");
-    updateItem("vehicles", vehicle.id, { photoUrl: v, photoSource: undefined, photoQuery: undefined, photoProvider: "manual" });
-    toast("عکس ثبت شد");
-    onClose();
+    void run("در حال جدا کردن ماشین از پس‌زمینه…", () => saveOwnCarPhoto(vehicle.id, v));
   };
 
   const upload = async (file?: File) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) return toast("فقط فایل تصویر انتخاب کن");
-    try {
-      const data = await fileToResizedDataUrl(file);
-      updateItem("vehicles", vehicle.id, { photoUrl: data, photoSource: undefined, photoQuery: undefined, photoProvider: "manual" });
-      toast("عکس ثبت شد");
-      onClose();
-    } catch (e) {
-      toast((e as Error).message || "عکس خوانده نشد");
-    } finally {
-      if (fileRef.current) fileRef.current.value = "";
-    }
+    await run("در حال جدا کردن ماشین از پس‌زمینه…", async () => saveOwnCarPhoto(vehicle.id, await fileToResizedDataUrl(file, 1280)));
+    if (fileRef.current) fileRef.current.value = "";
   };
 
   const remove = () => {
     if (!confirmDelete("عکس این خودرو حذف شود؟")) return;
+    cancelCarPhotoJobs(vehicle.id);
     updateItem("vehicles", vehicle.id, { photoUrl: undefined, photoSource: undefined, photoQuery: undefined, photoProvider: undefined });
     toast("عکس حذف شد");
     onClose();
   };
 
   return (
-    <div className="space-y-4">
-      <div className="relative h-44 overflow-hidden rounded-2xl bg-[#0d0f1f]">
-        {hasPhoto ? (
-          <img src={vehicle.photoUrl} alt={vehicleTitle(vehicle)} className="h-full w-full object-cover" />
-        ) : (
-          <>
-            <div className="absolute bottom-5 left-1/2 h-4 w-3/5 -translate-x-1/2 rounded-[50%] bg-black/60 blur-md" aria-hidden />
-            <img src={carCutoutUrl} alt="" className="absolute bottom-6 left-1/2 w-3/4 -translate-x-1/2 object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)]" />
-          </>
-        )}
-        {vehicle.photoProvider === "ai" && <span className="absolute bottom-2 right-2 rounded-full bg-black/55 px-2.5 py-1 text-[10px] text-white backdrop-blur">عکس اختصاصی</span>}
-      </div>
-
-      <div className="grid grid-cols-5 gap-1.5">
-        {CAR_TEMPLATES.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTemplateId(t.id)}
-            aria-pressed={templateId === t.id}
-            title={t.hint}
-            className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2 text-[10.5px] transition ${templateId === t.id ? "border-brand bg-brand-soft text-brand" : "border-line text-muted"}`}
-          >
-            <span className="text-lg">{t.emoji}</span>
-            <span className="truncate">{t.title}</span>
-          </button>
-        ))}
-      </div>
-      <div className="grid gap-2">
-        <Btn onClick={applyTemplate} disabled={working || (!vehicle.brand && !vehicle.brandEn && !vehicle.model && !vehicle.photoUrl)} className="w-full">
-          <Icon name="spark" className="h-4 w-4" />
-          {working ? "در حال آماده‌سازی عکس…" : "طراحی عکس خودرو با همین تمپلیت"}
-        </Btn>
-        <Btn v="soft" onClick={search} disabled={working || (!vehicle.brand && !vehicle.model && !vehicle.name)} className="w-full">
-          <Icon name="search" className="h-4 w-4" />
-          عکس واقعی خام (بدون تغییر رنگ و محیط)
-        </Btn>
-        <Btn v="soft" onClick={() => fileRef.current?.click()} className="w-full">
-          <Icon name="upload" className="h-4 w-4" /> انتخاب عکس از دستگاه
-        </Btn>
-        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
-      </div>
-      {message && <p role="status" aria-live="polite" className="rounded-xl bg-surface2 px-3 py-2 text-xs leading-6 text-muted">{message}</p>}
-
-      <div className="space-y-2 rounded-2xl border border-line p-3">
-        <div className="text-xs font-bold">آدرس عکس دلخواه</div>
-        <div className="flex gap-2">
-          <input dir="ltr" className={inputCls} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
-          <Btn v="ghost" onClick={saveUrl}>
+    <div className="space-y-3">
+      {vehicle.photoUrl && (
+        <div className="mx-auto aspect-[15/8] w-full">
+          <img src={vehicle.photoUrl} alt={vehicleTitle(vehicle)} className="h-full w-full object-contain" />
+        </div>
+      )}
+      <Btn onClick={generate} disabled={working || (!vehicle.brand && !vehicle.brandEn && !vehicle.model)} className="w-full">
+        <Icon name="spark" className="h-4 w-4" />
+        {working ? "در حال آماده‌سازی…" : "ساخت عکس با هوش مصنوعی"}
+      </Btn>
+      <Btn v="soft" onClick={() => fileRef.current?.click()} disabled={working} className="w-full">
+        <Icon name="upload" className="h-4 w-4" /> آپلود عکس خودم
+      </Btn>
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => void upload(e.target.files?.[0])} />
+      {message && (
+        <p role="status" className="text-center text-xs leading-5 text-muted">
+          {message}
+        </p>
+      )}
+      <details>
+        <summary className="cursor-pointer text-xs text-muted">افزودن از آدرس اینترنتی</summary>
+        <div className="mt-2 flex items-center gap-2">
+          <input className={`${inputCls} text-left`} dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" aria-label="آدرس عکس" />
+          <Btn s="sm" v="ghost" onClick={saveUrl} disabled={working}>
             ثبت
           </Btn>
         </div>
-      </div>
-
-      {hasPhoto && (
-        <div className="flex items-center justify-between gap-2">
-          {vehicle.photoProvider === "ai" ? (
-            <span className="text-[11px] text-muted">ساخته‌شده با هوش مصنوعی</span>
-          ) : (vehicle.photoProvider === "commons" || vehicle.photoSource) && safeHttpUrl(vehicle.photoSource) ? (
-            <a href={safeHttpUrl(vehicle.photoSource)} target="_blank" rel="noreferrer" className="text-[11px] text-brand">
-              {vehicle.photoSource?.includes("wikipedia.org") ? "عکس واقعی از ویکی‌پدیا" : "عکس واقعی از ویکی‌مدیا"}
-            </a>
-          ) : (
-            <span className="text-[11px] text-muted">عکس دستی</span>
-          )}
-          <Btn v="danger" s="sm" onClick={remove}>
-            حذف عکس
-          </Btn>
-        </div>
+      </details>
+      <p className="text-[11px] leading-5 text-muted">برای برش، عکس به سرویس Cloudflare خودت فرستاده می‌شود.</p>
+      {vehicle.photoUrl && (
+        <Btn v="danger" s="sm" onClick={remove} className="w-full">
+          حذف عکس
+        </Btn>
       )}
     </div>
   );
@@ -391,7 +327,7 @@ export function LogForm({
 }: {
   vehicle?: Vehicle | null;
   initial?: LogEntry;
-  prefill?: { title: string; kind: LogEntry["kind"]; templateTitle?: string; emoji?: string; vehicleId?: string | null };
+  prefill?: { title: string; kind: LogEntry["kind"]; templateTitle?: string; emoji?: string; vehicleId?: string | null; areaTab?: string };
   onClose: () => void;
 }) {
   const vehicles = useData("vehicles");
@@ -418,6 +354,7 @@ export function LogForm({
     title: initial?.title ?? prefill?.title ?? "",
     emoji: initial?.emoji ?? prefill?.emoji ?? (initialKind === "other" ? "📝" : "🔩"),
     templateTitle: initial?.templateTitle ?? prefill?.templateTitle,
+    areaTab: (initial as (LogEntry & { areaTab?: string }) | undefined)?.areaTab ?? prefill?.areaTab,
     date: (initial?.date ?? hydrated.corePatch.date ?? todayISO()) as string | undefined,
     km: initial?.km ?? (initialVehicleId ? vehicle?.odometer : undefined),
     cost: initial?.cost ?? hydrated.corePatch.cost,
@@ -657,12 +594,12 @@ export function LogForm({
   );
 }
 
-function History({ vehicle, mode = "repair", onOpenTemplates }: { vehicle?: Vehicle | null; mode?: "repair" | "other"; onOpenTemplates?: () => void }) {
+function History({ vehicle, mode = "repair", tab, onOpenTemplates }: { vehicle?: Vehicle | null; mode?: "repair" | "other"; tab?: string; onOpenTemplates?: () => void }) {
   const isOther = mode === "other";
   const logs = useData("logs");
   const [edit, setEdit] = useState<LogEntry | null | undefined>(undefined);
   const [prefill, setPrefill] = useState<
-    { title: string; kind: LogEntry["kind"]; templateTitle?: string; emoji?: string; vehicleId?: string | null } | undefined
+    { title: string; kind: LogEntry["kind"]; templateTitle?: string; emoji?: string; vehicleId?: string | null; areaTab?: string } | undefined
   >(undefined);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const vehicleId = vehicle?.id ?? "";
@@ -671,10 +608,10 @@ function History({ vehicle, mode = "repair", onOpenTemplates }: { vehicle?: Vehi
       logs
         .filter((l) => {
           const inScope = vehicleId ? l.vehicleId === vehicleId || !l.vehicleId : !l.vehicleId;
-          return inScope && (isOther ? l.kind === "other" : l.kind !== "other");
+          return inScope && (isOther ? l.kind === "other" && (!tab || otherTabOf(l) === tab) : l.kind !== "other");
         })
         .sort((a, b) => b.date.localeCompare(a.date) || (b.km ?? 0) - (a.km ?? 0)),
-    [logs, vehicleId, isOther],
+    [logs, vehicleId, isOther, tab],
   );
 
   /* هر تعمیر/مورد دیگر یک کارت دارد و تمام دفعات ثبت آن داخل همان کارت جمع می‌شوند. */
@@ -700,7 +637,7 @@ function History({ vehicle, mode = "repair", onOpenTemplates }: { vehicle?: Vehi
     });
   };
   const repeat = (log: LogEntry) => {
-    setPrefill({ title: log.title, kind: log.kind, templateTitle: log.templateTitle, emoji: log.emoji, vehicleId: log.vehicleId ?? "" });
+    setPrefill({ title: log.title, kind: log.kind, templateTitle: log.templateTitle, emoji: log.emoji, vehicleId: log.vehicleId ?? "", areaTab: tab });
     setEdit(null);
   };
 
@@ -976,8 +913,10 @@ export default function Cars({
     count:
       t.id === "garage-service" && vehicle
         ? alerts
-        : t.id === "garage-repair" || t.id === "garage-other"
-          ? scopedLogs.filter((l) => (t.id === "garage-other" ? l.kind === "other" : l.kind !== "other")).length || undefined
+        : t.id === "garage-repair"
+          ? scopedLogs.filter((l) => l.kind !== "other").length || undefined
+          : GARAGE_OTHER_TABS.includes(t.id)
+            ? scopedLogs.filter((l) => l.kind === "other" && otherTabOf(l) === t.id).length || undefined
           : getTemplateCount
             ? getTemplateCount(t.id, vehicle?.id)
             : undefined,
@@ -1022,7 +961,7 @@ export default function Cars({
                   className={`flex shrink-0 items-center gap-2 rounded-2xl border py-1.5 pl-3 pr-1.5 text-sm transition active:scale-95 ${on ? "border-brand bg-brand-soft font-semibold text-brand" : "border-line bg-surface"}`}
                 >
                   <span className="grid h-8 w-8 place-items-center overflow-hidden rounded-xl bg-surface2">
-                    {v.photoUrl ? <img src={v.photoUrl} alt="" className="h-full w-full object-cover" /> : <img src={carCutoutUrl} alt="" className="h-6 w-7 object-contain" />}
+                    {v.photoUrl ? <img src={v.photoUrl} alt="" className={`h-full w-full ${isCutout(v) ? "object-contain" : "object-cover"}`} /> : <Icon name="car" className="h-5 w-5 text-muted" />}
                   </span>
                   {vehicleTitle(v)}
                 </button>
@@ -1037,7 +976,7 @@ export default function Cars({
             </button>
           </div>
 
-          <GarageHero key={vehicle.id} v={vehicle} alertCount={alerts} onEdit={() => setEdit(vehicle)} onPhoto={() => setPhotoOpen(true)} />
+          <GarageHero key={vehicle.id} v={vehicle} onEdit={() => setEdit(vehicle)} onPhoto={() => setPhotoOpen(true)} />
 
           <div className="grid grid-cols-2 items-center gap-3 md:grid-cols-3">
             <Card className="col-span-2 !p-3.5 md:col-span-1">
@@ -1095,13 +1034,13 @@ export default function Cars({
           {renderTemplateTab && renderTemplateTab("garage-papers", vehicle?.id)}
         </div>
       )}
-      {activeTab === "garage-other" && (
-        <History vehicle={vehicle ?? null} mode="other" onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-other", vehicle?.id) : undefined} />
+      {GARAGE_OTHER_TABS.includes(activeTab) && (
+        <History key={activeTab} vehicle={vehicle ?? null} mode="other" tab={activeTab} onOpenTemplates={onOpenTemplate ? () => onOpenTemplate(activeTab, vehicle?.id) : undefined} />
       )}
       {activeTab === "garage-repair" && (
         <History vehicle={vehicle ?? null} onOpenTemplates={onOpenTemplate ? () => onOpenTemplate("garage-repair", vehicle?.id) : undefined} />
       )}
-      {activeTab !== "all" && activeTab !== "garage-service" && activeTab !== "garage-papers" && activeTab !== "garage-repair" && activeTab !== "garage-other" && renderTemplateTab && renderTemplateTab(activeTab, vehicle?.id)}
+      {activeTab !== "all" && activeTab !== "garage-service" && activeTab !== "garage-papers" && activeTab !== "garage-repair" && !GARAGE_OTHER_TABS.includes(activeTab) && renderTemplateTab && renderTemplateTab(activeTab, vehicle?.id)}
       {activeTab === "garage-service" && !vehicle && renderTemplateTab && renderTemplateTab("garage-service", undefined)}
 
       <Modal open={edit !== undefined} onClose={() => setEdit(undefined)} title={edit ? "ویرایش خودرو" : "خودروی جدید"}>
