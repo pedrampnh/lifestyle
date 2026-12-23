@@ -117,7 +117,7 @@ export const GARAGE_REPAIR_TEMPLATES: RepairTemplate[] = [
   { id: "r-heater", emoji: "🔥", title: "تعمیر بخاری و فن", group: "cabin", kind: "repair" },
 ];
 
-/* پیش‌فرض‌های تب «سایر» گاراژ: هزینه‌ها و کارهای غیرتعمیری */
+/* پیش‌فرض‌های هزینه‌ها و کارهای غیرتعمیری گاراژ؛ در پایین این فایل به تب‌های مشخص‌تر تقسیم می‌شوند */
 export const GARAGE_OTHER_TEMPLATES: RepairTemplate[] = [
   { id: "o-wash", emoji: "🫧", title: "کارواش و دیتیلینگ", group: "care", kind: "other" },
   { id: "o-ceramic", emoji: "🛡️", title: "سرامیک یا PPF بدنه", group: "care", kind: "other" },
@@ -135,6 +135,16 @@ export const GARAGE_OTHER_TEMPLATES: RepairTemplate[] = [
   { id: "o-parking", emoji: "🅿️", title: "اجارهٔ پارکینگ", group: "legal", kind: "other" },
   { id: "o-fine", emoji: "🧾", title: "پرداخت جریمه و خلافی", group: "legal", kind: "other" },
 ];
+
+/* تب‌های «سایر» گاراژ، بر اساس همین گروه‌ها به سه تب مشخص‌تر تقسیم می‌شوند */
+const garageOtherItems = (group: string) =>
+  GARAGE_OTHER_TEMPLATES.filter((t) => t.group === group).map(({ title, emoji, group: itemGroup }) => ({
+    type: "repair" as const,
+    title,
+    emoji,
+    group: itemGroup,
+    kind: "other" as const,
+  }));
 
 export const AREAS: Area[] = [
   {
@@ -205,12 +215,28 @@ export const AREAS: Area[] = [
         items: GARAGE_REPAIR_TEMPLATES.map(({ title, aliases, emoji, group, kind }) => ({ type: "repair", title, aliases, emoji, group, kind })),
       },
       {
-        id: "garage-other",
-        title: "سایر هزینه‌ها",
-        shortLabel: "سایر",
-        emoji: "📝",
-        hint: "کارواش و سرامیک، نصب لوازم جانبی، خسارت و اسناد و هزینه‌های متفرقه؛ هر مورد با تاریخ، کارکرد و هزینه ثبت می‌شود",
-        items: GARAGE_OTHER_TEMPLATES.map((t) => ({ type: "repair" as const, title: t.title, emoji: t.emoji, group: t.group, kind: "other" as const })),
+        id: "garage-care",
+        title: "نگهداری و ظاهر خودرو",
+        shortLabel: "نگهداری و ظاهر",
+        emoji: "🫧",
+        hint: "کارواش، سرامیک یا PPF، شست‌وشوی موتور، کابین و ضدزنگ؛ هر مورد با تاریخ، کارکرد و هزینه ثبت می‌شود",
+        items: garageOtherItems("care"),
+      },
+      {
+        id: "garage-gear",
+        title: "لوازم جانبی و تجهیزات",
+        shortLabel: "لوازم جانبی",
+        emoji: "🔧",
+        hint: "نصب ردیاب، صوتی، دزدگیر، فیلم، روکش و CNG؛ هر مورد با تاریخ، کارکرد و هزینه ثبت می‌شود",
+        items: garageOtherItems("gear"),
+      },
+      {
+        id: "garage-legal",
+        title: "خسارت و اسناد و هزینه‌ها",
+        shortLabel: "خسارت و اسناد",
+        emoji: "🗂️",
+        hint: "خسارت، جریمه، پارکینگ و تعویض پلاک/اسناد؛ هر مورد با تاریخ، کارکرد و هزینه ثبت می‌شود",
+        items: garageOtherItems("legal"),
       },
       {
         id: "garage-winter",
