@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { addItem, getState, setSettings, updateItem, useStore, type Priority, type Repeat } from "@/lib/store";
 import {
   GARAGE_REPAIR_GROUPS,
@@ -50,6 +51,28 @@ const TP_MODAL_CSS = `
   min-height: 0;
   overflow: hidden;
   padding: 0;
+}
+.sheet-panel:has([data-tp-shell]) [data-sheet-grip]:has(> h2) {
+  gap: 0.25rem;
+}
+.sheet-panel:has([data-tp-shell]) [data-sheet-grip] > h2 {
+  flex: 1 1 auto;
+  min-width: 0;
+  order: 1;
+}
+.sheet-panel:has([data-tp-shell]) [data-sheet-grip] > [data-tp-search-slot] {
+  order: 2;
+}
+.sheet-panel:has([data-tp-shell]) [data-sheet-grip] > button[aria-label="بستن"] {
+  order: 3;
+}
+.sheet-panel:has([data-tp-search-open="true"]) [data-sheet-grip] > h2 {
+  display: none;
+}
+.sheet-panel:has([data-tp-search-open="true"]) [data-sheet-grip] > [data-tp-search-slot] {
+  order: 1;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 `;
 
@@ -139,6 +162,8 @@ export default function TemplatePicker({
     return firstWithItems?.id ?? "";
   });
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [headerEl, setHeaderEl] = useState<HTMLElement | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [overrides, setOverrides] = useState<Record<string, Override>>({});
   const [editing, setEditing] = useState<string | null>(null);
@@ -164,6 +189,20 @@ export default function TemplatePicker({
 
   const listRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  /* قرار دادن آیکون ذره‌بین کنار دکمهٔ بستن (×) در سربرگ Modal بدون تغییر ui.tsx */
+  useLayoutEffect(() => {
+    const header = shellRef.current?.closest('[role="dialog"]')?.querySelector("h2")?.parentElement ?? null;
+    if (header) setHeaderEl(header);
+  }, []);
+
+  /* فوکوس خودکار فقط زمانی انجام می‌شود که خود کاربر روی آیکون ذره‌بین زده باشد */
+  useEffect(() => {
+    if (!searchOpen) return;
+    const raf = requestAnimationFrame(() => searchInputRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [searchOpen]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: 0 });
@@ -470,6 +509,20 @@ export default function TemplatePicker({
     }
   };
 
+  /* با باز بودن پنل جستجو، کلید Escape فقط جستجو را می‌بندد نه کل پنجره را */
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSearchOpen(false);
+      setQuery("");
+    };
+    document.addEventListener("keydown", onEsc, true);
+    return () => document.removeEventListener("keydown", onEsc, true);
+  }, [searchOpen]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && selectedCount > 0 && !newCardMode) {
@@ -525,11 +578,82 @@ export default function TemplatePicker({
 
   if (!template) return null;
 
+  /* آیکون ذره‌بین و نوار جستجوی جمع‌شونده در سربرگ Modal کنار ضربدر */
+  const headerSearchPortal =
+    headerEl &&
+    createPortal(
+      <div
+        data-tp-search-slot=""
+        data-tp-search-open={searchOpen ? "true" : undefined}
+        className={`flex shrink-0 items-center gap-1.5 ${searchOpen ? "min-w-0 flex-1" : ""}`}
+      >
+        {searchOpen && (
+          <div className="relative min-w-0 flex-1 anim-fade">
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={`جستجو در همهٔ موارد ${area.label}…`}
+              aria-label="جستجوی مورد"
+              autoComplete="off"
+              enterKeyHint="search"
+              className="h-10 w-full rounded-xl border border-brand/50 bg-surface2/80 pl-8 pr-3 text-[13px] text-ink outline-none transition focus:border-brand focus:bg-surface"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  searchInputRef.current?.focus();
+                }}
+                aria-label="پاک کردن متن جستجو"
+                className="absolute left-1.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg text-muted hover:text-ink"
+              >
+                <Icon name="x" className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          aria-label={searchOpen ? "بستن جستجو" : "جستجو در موارد این بخش"}
+          title={searchOpen ? "بستن جستجو" : "جستجو"}
+          aria-expanded={searchOpen}
+          onClick={() => {
+            if (searchOpen) {
+              setSearchOpen(false);
+            } else {
+              if (newCardMode) setNewCardMode(false);
+              setSearchOpen(true);
+            }
+          }}
+          className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-lg transition active:scale-95 ${
+            searchOpen
+              ? "bg-brand-soft text-brand"
+              : needle
+                ? "bg-brand-soft/70 text-brand hover:bg-brand-soft"
+                : "text-muted hover:bg-surface2 hover:text-ink"
+          }`}
+        >
+          <Icon name="search" className="h-[18px] w-[18px]" />
+          {!searchOpen && needle && (
+            <span
+              aria-hidden
+              className="absolute left-2 top-2 h-2 w-2 rounded-full bg-brand ring-2 ring-surface"
+            />
+          )}
+        </button>
+      </div>,
+      headerEl,
+    );
+
   /* حالت ثبت کارت بانکی جدید داخل تب کارت‌های بانکی */
   if (newCardMode && template.id === "finance-cards" && !q) {
     return (
       <div ref={shellRef} data-tp-shell className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 py-4">
         <style>{TP_MODAL_CSS}</style>
+        {headerSearchPortal}
         <div className="mb-3">
           <button
             type="button"
@@ -555,6 +679,7 @@ export default function TemplatePicker({
   return (
     <div ref={shellRef} data-tp-shell className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <style>{TP_MODAL_CSS}</style>
+      {headerSearchPortal}
 
       {/* بدنهٔ دو‌ستونه در دسکتاپ، تک‌ستونه با نوار دسته‌های فشرده در موبایل */}
       <div
@@ -580,6 +705,7 @@ export default function TemplatePicker({
                   onClick={() => {
                     setTemplateId(t.id);
                     setQuery("");
+                    setSearchOpen(false);
                   }}
                   className={`flex items-center gap-2 rounded-xl px-2.5 py-2 text-right text-[12.5px] transition ${
                     active
@@ -660,6 +786,7 @@ export default function TemplatePicker({
                     onClick={() => {
                       setTemplateId(t.id);
                       setQuery("");
+                      setSearchOpen(false);
                     }}
                     className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition active:scale-95 ${
                       active
@@ -706,68 +833,51 @@ export default function TemplatePicker({
             </div>
           )}
 
-          {/* نوار جستجو + انتخاب همه */}
-          <div className="flex shrink-0 items-center gap-2 px-3.5 pb-1.5 pt-2.5 sm:px-4">
-            <div className="relative min-w-0 flex-1">
-              <Icon
-                name="search"
-                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-              />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={`جستجو در همهٔ موارد ${area.label}…`}
-                aria-label="جستجوی مورد"
-                autoComplete="off"
-                enterKeyHint="search"
-                className="min-h-10 w-full rounded-xl border border-line bg-surface2/70 pl-8 pr-9 text-[13px] text-ink outline-none transition focus:border-brand focus:bg-surface"
-              />
-              {query && (
+          {/* نوار فشردهٔ راهنما، شمارش و انتخاب همه (جستجو به ذره‌بین کنار ضربدر منتقل شد) */}
+          <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pb-2 pt-2.5 sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-[11.5px] text-muted">
+              <span className="min-w-0 truncate" title={needle ? undefined : template.hint}>
+                {needle
+                  ? entries.length > 0
+                    ? `${fa(entries.length)} مورد برای «${q}» پیدا شد`
+                    : `موردی برای «${q}» پیدا نشد`
+                  : template.hint}
+              </span>
+              {needle && !searchOpen && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  aria-label="پاک کردن جستجو"
-                  className="absolute left-1.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg text-muted hover:text-ink"
+                  className="shrink-0 text-[11px] font-semibold text-brand hover:underline"
                 >
-                  <Icon name="x" className="h-3.5 w-3.5" />
+                  پاک کردن
                 </button>
               )}
             </div>
 
-            {selectableKeys.length > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  setSelected(
-                    allSelected
-                      ? selected.filter((k) => !selectableKeys.includes(k))
-                      : [...new Set([...selected, ...selectableKeys])],
-                  )
-                }
-                className="min-h-10 shrink-0 rounded-xl border border-line bg-surface2/60 px-3 text-xs font-semibold text-brand transition hover:border-brand/50 hover:bg-brand-soft/50"
-              >
-                {allSelected ? "لغو همه" : "انتخاب همه"}
-              </button>
-            )}
-          </div>
-
-          {/* یک خط راهنمای سبک به‌جای باکس بزرگ قبلی */}
-          <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 text-[11.5px] text-muted">
-            <span className="min-w-0 flex-1 truncate" title={needle ? undefined : template.hint}>
-              {needle
-                ? entries.length > 0
-                  ? `${fa(entries.length)} مورد در همهٔ دسته‌های «${area.label}» پیدا شد`
-                  : `موردی برای «${q}» پیدا نشد`
-                : template.hint}
-            </span>
-            {!needle && entries.length > 0 && (
-              <span className="num shrink-0 text-[11px] text-muted/80">
-                {selectableKeys.length > 0
-                  ? `${fa(visibleSelectedCount)} از ${fa(selectableKeys.length)}`
-                  : "همه افزوده شده‌اند"}
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {!needle && entries.length > 0 && (
+                <span className="num hidden text-[11px] text-muted/80 sm:inline">
+                  {selectableKeys.length > 0
+                    ? `${fa(visibleSelectedCount)} از ${fa(selectableKeys.length)}`
+                    : "همه افزوده شده‌اند"}
+                </span>
+              )}
+              {selectableKeys.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelected(
+                      allSelected
+                        ? selected.filter((k) => !selectableKeys.includes(k))
+                        : [...new Set([...selected, ...selectableKeys])],
+                    )
+                  }
+                  className="min-h-8 shrink-0 rounded-lg border border-line bg-surface2/60 px-2.5 text-[11.5px] font-semibold text-brand transition hover:border-brand/50 hover:bg-brand-soft/50"
+                >
+                  {allSelected ? "لغو همه" : "انتخاب همه"}
+                </button>
+              )}
+            </div>
           </div>
 
           {/* فهرست یکتا و اسکرول‌شونده */}
