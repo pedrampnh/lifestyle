@@ -8,7 +8,7 @@ const dates = new Set(["date", "due", "lastDate", "purchaseDate", "warrantyUntil
 const flags = new Set(["done", "settled", "bought", "pinned", "repeatYearly"]);
 const text = new Set([
   "title", "notes", "time", "category", "doneAt", "status", "repeat", "cardId", "areaTab", "templateTitle", "createdAt", "updatedAt",
-  "name", "brand", "brandEn", "model", "plate", "vin", "year", "color", "fuel", "photoUrl", "photoSource", "photoProvider", "photoQuery",
+  "name", "brand", "brandEn", "model", "plate", "vin", "year", "color", "fuel", "photoUrl", "photoOriginal", "photoSource", "photoProvider", "photoQuery",
   "vehicleId", "emoji", "kind", "place", "txnId", "documentId", "photo", "store", "link", "boughtAt", "type", "note", "person", "direction", "body",
   "bank", "label", "holder", "cardNumber", "accountNumber", "sheba", "cvv", "theme", "designMode", "designUrl", "designKey", "location",
 ]);
