@@ -1,12 +1,12 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Vehicle } from "@/lib/store";
 import { colorHex, vehicleTitle } from "@/lib/vehicles";
 import { fa } from "@/lib/jalali";
 import { Icon, IconBtn, money, toast } from "../ui";
 import { safeHttpUrl } from "@/lib/validators";
 import { PHOTO_FAILED_MESSAGE, useGenerating } from "@/lib/garage-image";
-import { cutExistingPhoto, generateCarPhoto, isCutout } from "@/lib/car-studio";
+import { cutoutAvailable, cutoutFailureOf, ensureCarCutout, generateCarPhoto, isCutout } from "@/lib/car-studio";
 
 type Props = {
   v: Vehicle;
@@ -14,30 +14,39 @@ type Props = {
   onPhoto: () => void;
 };
 
-/* نمای خودرو بدون کادر: مستقیم روی پس‌زمینهٔ صفحه، فقط با سایهٔ نرم زیر لاستیک‌ها */
+/* نمای خودرو بدون کادر: خودروی بریده‌شده مستقیم روی پس‌زمینهٔ صفحه، فقط با سایهٔ نرم زیر لاستیک‌ها.
+ * برش خودکار است و دکمه‌ای برای آن وجود ندارد. */
 export function GarageHero({ v, onEdit, onPhoto }: Props) {
   const busy = useGenerating(v.id);
   const cut = isCutout(v);
   const title = vehicleTitle(v);
   const details = [v.color, v.year ? `مدل ${fa(v.year)}` : "", v.fuel].filter(Boolean).join(" · ");
   const source = v.photoProvider !== "manual" ? safeHttpUrl(v.photoSource) : undefined;
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
+  const failure = cutoutFailureOf(v.id);
 
   useEffect(() => {
-    if (!busy) void cutExistingPhoto(v)?.catch(() => undefined);
+    if (!busy) ensureCarCutout(v);
   }, [v, busy]);
+
+  // فقط برای عکس برش‌نخورده: آیا سرویس برش فعال است؟
+  useEffect(() => {
+    if (!v.photoUrl || cut) return;
+    let alive = true;
+    void cutoutAvailable().then((ok) => {
+      if (alive) setAiReady(ok);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [v.photoUrl, cut]);
 
   const canGenerate = Boolean(v.brand || v.brandEn || v.model);
   const generate = () => {
     generateCarPhoto(v.id, v).then(
-      (r) => toast(r.warning ?? (r.cut ? "عکس خودرو آماده شد ✨" : "عکس پیدا شد، ولی پس‌زمینه‌اش جدا نشد.")),
+      (r) => toast(r.warning ?? (r.cut ? "عکس خودرو آماده شد ✨" : "عکس خودرو ثبت شد.")),
       (e) => toast(e instanceof Error ? e.message : PHOTO_FAILED_MESSAGE),
     );
-  };
-
-  const retry = () => {
-    void cutExistingPhoto(v, true)?.then((ok) => {
-      if (!ok) toast("پس‌زمینه جدا نشد؛ سرویس برش را بررسی کن یا عکس دیگری بگذار.");
-    });
   };
 
   return (
@@ -61,20 +70,20 @@ export function GarageHero({ v, onEdit, onPhoto }: Props) {
       </div>
 
       {v.photoUrl ? (
-        <div className="relative mx-auto aspect-[15/8] w-full max-w-2xl">
-          {/* سایه هم‌تراز با خط زمین قالب (۶۰۰ از ۶۴۰) */}
-          <div aria-hidden className="absolute bottom-[2%] left-[12%] right-[12%] h-[8%] rounded-[50%] bg-black/20 blur-md dark:bg-black/55" />
+        <div className="relative mx-auto mt-2 aspect-[15/8] w-full max-w-2xl">
+          {/* سایه هم‌تراز با خط زمین قالب (۶۰۰ از ۶۴۰)؛ فقط برای خودروی بریده‌شده */}
+          {cut && <div aria-hidden className="absolute bottom-[2%] left-[12%] right-[12%] h-[8%] rounded-[50%] bg-black/20 blur-md dark:bg-black/55" />}
           <img
             src={v.photoUrl}
             alt={title}
             draggable={false}
-            className={`absolute inset-0 h-full w-full transition-opacity duration-500 ${
-              cut ? "object-contain" : "object-cover [mask-image:radial-gradient(ellipse_at_center,black_45%,transparent_72%)]"
-            } ${busy ? "opacity-40" : ""}`}
+            className={`absolute inset-0 h-full w-full transition-opacity duration-500 ${cut ? "object-contain" : "rounded-3xl object-cover"} ${
+              busy ? "opacity-40" : ""
+            }`}
           />
           {busy && (
             <div role="status" className="absolute inset-0 grid place-items-center">
-              <span className="animate-pulse rounded-full bg-brand-soft px-4 py-2 text-xs font-bold text-brand">در حال آماده‌سازی عکس خودرو…</span>
+              <span className="animate-pulse rounded-full bg-brand-soft px-4 py-2 text-xs font-bold text-brand">در حال جدا کردن خودرو از پس‌زمینه…</span>
             </div>
           )}
         </div>
@@ -101,12 +110,13 @@ export function GarageHero({ v, onEdit, onPhoto }: Props) {
         </div>
       )}
 
-      {v.photoUrl && !cut && !busy && (
-        <div className="text-center">
-          <button type="button" onClick={retry} className="text-xs font-semibold text-brand hover:underline">
-            جدا کردن ماشین از پس‌زمینه
-          </button>
-        </div>
+      {/* وضعیت واقعی، نه درخواست تأیید: تا وقتی سرویس برش فعال نشده، عکس اصلی سالم می‌ماند */}
+      {v.photoUrl && !cut && !busy && aiReady !== null && (aiReady === false || failure) && (
+        <p className="mt-2 text-center text-[11px] leading-5 text-muted">
+          {aiReady === false
+            ? "برش هوش مصنوعی هنوز فعال نیست (اتصال IMAGES در Worker)؛ با فعال شدنش همین عکس خودکار بریده می‌شود."
+            : `این عکس بریده نشد: ${failure}.`}
+        </p>
       )}
 
       <div className="mt-2 flex items-end justify-between gap-3">
