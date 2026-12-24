@@ -1,12 +1,12 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { addItem, dateDaysLeft, periodicInfo, removeItem, updateItem, useData, type LogEntry, type Vehicle } from "@/lib/store";
 import { findArea, templateTabLabel, GARAGE_OTHER_TEMPLATES, matchesTemplateTitle } from "@/lib/areas";
 import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
-import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, fileToResizedDataUrl, vehicleTitle } from "@/lib/vehicles";
+import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, vehicleTitle } from "@/lib/vehicles";
 import { PHOTO_FAILED_MESSAGE, useGenerating } from "@/lib/garage-image";
-import { cancelCarPhotoJobs, generateCarPhoto, isCutout, saveOwnCarPhoto } from "@/lib/car-studio";
+import { cancelCarPhotoJobs, ensureCarCutout, generateCarPhoto, isCutout, originalPhoto, saveOwnCarPhoto } from "@/lib/car-studio";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
@@ -39,7 +39,7 @@ function otherTabOf(log: LogEntry & { areaTab?: string }) {
 async function autoPhoto(id: string, v: { name: string; brand?: string; brandEn?: string; model?: string; color?: string; year?: string }) {
   try {
     const result = await generateCarPhoto(id, v);
-    toast(result.warning ?? (result.cut ? "عکس خودرو آماده شد ✨" : "عکس پیدا شد، ولی پس‌زمینه‌اش جدا نشد."));
+    if (!result.cancelled) toast(result.warning ?? "عکس خودرو آماده شد.");
   } catch (error) {
     toast(error instanceof Error ? error.message : PHOTO_FAILED_MESSAGE);
   }
@@ -101,7 +101,7 @@ export function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle
         }
         onClose();
         toast("خودرو ذخیره شد.");
-        const looksChanged = !initial || initial.brand !== data.brand || initial.model !== data.model || initial.color !== data.color;
+        const looksChanged = !initial || initial.brand !== data.brand || initial.model !== data.model || initial.color !== data.color || initial.year !== data.year;
         // عکسی که خود کاربر گذاشته با تغییر مشخصات جایگزین نمی‌شود
         if (looksChanged && initial?.photoProvider !== "manual" && (data.brandEn || data.model)) void autoPhoto(id, data);
       }}
@@ -111,6 +111,7 @@ export function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle
             v="danger"
             onClick={() => {
               if (confirmDelete("با حذف خودرو، تمام سرویس‌ها، تاریخچه و اسناد آن هم پاک می‌شود. ادامه می‌دهید؟")) {
+                cancelCarPhotoJobs(initial.id);
                 removeItem("vehicles", initial.id);
                 onClose();
               }
@@ -239,16 +240,22 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
   const [message, setMessage] = useState("");
+  const [showOriginal, setShowOriginal] = useState(false);
+  const original = originalPhoto(vehicle);
+  const current = isCutout(vehicle) ? vehicle.photoUrl : undefined;
+  const preview = showOriginal || !current ? original : current;
   const fileRef = useRef<HTMLInputElement>(null);
   const generatingNow = useGenerating(vehicle.id);
   const working = busy || generatingNow;
 
-  const run = async (text: string, task: () => Promise<{ cut: boolean; warning?: string }>) => {
+  const run = async (text: string, task: () => ReturnType<typeof saveOwnCarPhoto>) => {
     setBusy(true);
     setMessage(text);
     try {
       const result = await task();
-      toast(result.warning ?? (result.cut ? "عکس خودرو آماده شد ✨" : "عکس ثبت شد، ولی پس‌زمینه‌اش جدا نشد."));
+      if (result.cancelled) return;
+      if (!result.cut) return setMessage(result.warning ?? "عکس آماده نشد.");
+      toast(result.warning ?? "عکس خودرو آماده شد.");
       onClose();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : PHOTO_FAILED_MESSAGE);
@@ -262,36 +269,46 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
   const saveUrl = () => {
     const v = url.trim();
     if (!/^https?:\/\//.test(v)) return toast("آدرس باید با http:// یا https:// شروع شود");
-    void run("در حال جدا کردن ماشین از پس‌زمینه…", () => saveOwnCarPhoto(vehicle.id, v));
+    void run("در حال جدا کردن خودرو از پس‌زمینه…", () => saveOwnCarPhoto(vehicle.id, v));
   };
 
   const upload = async (file?: File) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) return toast("فقط فایل تصویر انتخاب کن");
-    await run("در حال جدا کردن ماشین از پس‌زمینه…", async () => saveOwnCarPhoto(vehicle.id, await fileToResizedDataUrl(file, 1280)));
+    await run("در حال جدا کردن خودرو از پس‌زمینه…", () => saveOwnCarPhoto(vehicle.id, file));
     if (fileRef.current) fileRef.current.value = "";
   };
 
   const remove = () => {
     if (!confirmDelete("عکس این خودرو حذف شود؟")) return;
     cancelCarPhotoJobs(vehicle.id);
-    updateItem("vehicles", vehicle.id, { photoUrl: undefined, photoSource: undefined, photoQuery: undefined, photoProvider: undefined });
+    updateItem("vehicles", vehicle.id, { photoUrl: undefined, photoOriginal: undefined, photoSource: undefined, photoQuery: undefined, photoProvider: undefined });
     toast("عکس حذف شد");
     onClose();
   };
 
   return (
-    <div className="space-y-3">
-      {vehicle.photoUrl && (
+    <div className="space-y-3 pb-4">
+      {preview && (
         <div className="mx-auto aspect-[15/8] w-full">
-          <img src={vehicle.photoUrl} alt={vehicleTitle(vehicle)} className="h-full w-full object-contain" />
+          <img key={preview === original ? "original" : "cut"} src={preview} alt={vehicleTitle(vehicle)} className="anim-fade h-full w-full object-contain" />
+        </div>
+      )}
+      {current && original && (
+        <div className="mx-auto flex w-fit gap-1 rounded-xl bg-surface2 p-1 text-xs font-semibold" role="group" aria-label="مقایسه با عکس اصلی">
+          {[false, true].map((raw) => (
+            <button type="button" key={String(raw)} aria-pressed={showOriginal === raw} onClick={() => setShowOriginal(raw)}
+              className="min-h-9 rounded-lg px-4 text-muted transition-colors aria-pressed:bg-brand-soft aria-pressed:text-brand">
+              {raw ? "عکس اصلی" : "بدون پس‌زمینه"}
+            </button>
+          ))}
         </div>
       )}
       <Btn onClick={generate} disabled={working || (!vehicle.brand && !vehicle.brandEn && !vehicle.model)} className="w-full">
         <Icon name="spark" className="h-4 w-4" />
         {working ? "در حال آماده‌سازی…" : "ساخت عکس با هوش مصنوعی"}
       </Btn>
-      <Btn v="soft" onClick={() => fileRef.current?.click()} disabled={working} className="w-full">
+      <Btn v="soft" onClick={() => fileRef.current?.click()} disabled={busy} className="w-full">
         <Icon name="upload" className="h-4 w-4" /> آپلود عکس خودم
       </Btn>
       <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => void upload(e.target.files?.[0])} />
@@ -309,7 +326,7 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
           </Btn>
         </div>
       </details>
-      <p className="text-[11px] leading-5 text-muted">برای برش، عکس به سرویس Cloudflare خودت فرستاده می‌شود.</p>
+      <p className="text-xs leading-6 text-muted">پس‌زمینه به‌صورت خودکار با Cloudflare یا روی همین دستگاه حذف می‌شود. نسخهٔ قبل از برش هم نگه داشته می‌شود.</p>
       {vehicle.photoUrl && (
         <Btn v="danger" s="sm" onClick={remove} className="w-full">
           حذف عکس
@@ -892,6 +909,23 @@ export default function Cars({
   const [odo, setOdo] = useState<number | undefined>();
   const vehicle = vehicles.find((v) => v.id === sel) ?? vehicles[vehicles.length - 1];
 
+  // Repair the visible vehicle first. Avoid running the whole fleet in parallel on mobile.
+  useEffect(() => {
+    if (!vehicle) return;
+    let disposed = false;
+    const prepare = async (online = false) => {
+      for (const item of [vehicle, ...vehicles.filter(v => v.id !== vehicle.id)]) {
+        if (disposed) break;
+        const task = ensureCarCutout(item, online);
+        if (task) await task;
+      }
+    };
+    const retry = () => void prepare(true);
+    void prepare();
+    window.addEventListener("online", retry);
+    return () => { disposed = true; window.removeEventListener("online", retry); };
+  }, [vehicle, vehicles]);
+
   const alerts = vehicle
     ? periodic
         .filter((p) => p.vehicleId === vehicle.id)
@@ -950,18 +984,18 @@ export default function Cars({
 
       {vehicle && (
         <>
-          <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1">
-            {vehicles.map((v) => {
+          <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1" role="group" aria-label="خودروهای من">
+            {vehicles.slice().reverse().map((v) => {
               const on = v.id === vehicle.id;
               return (
                 <button
                   key={v.id}
                   aria-pressed={on}
                   onClick={() => { setSel(v.id); setOdo(undefined); }}
-                  className={`flex shrink-0 items-center gap-2 rounded-2xl border py-1.5 pl-3 pr-1.5 text-sm transition active:scale-95 ${on ? "border-brand bg-brand-soft font-semibold text-brand" : "border-line bg-surface"}`}
+                  className={`flex min-h-12 shrink-0 items-center gap-2 rounded-xl border py-1.5 pl-4 pr-2 text-sm transition active:scale-95 ${on ? "border-brand/80 bg-brand-soft font-bold text-brand" : "border-line bg-surface text-muted hover:border-brand/50 hover:text-ink"}`}
                 >
-                  <span className="grid h-8 w-8 place-items-center overflow-hidden rounded-xl bg-surface2">
-                    {v.photoUrl ? <img src={v.photoUrl} alt="" className={`h-full w-full ${isCutout(v) ? "object-contain" : "object-cover"}`} /> : <Icon name="car" className="h-5 w-5 text-muted" />}
+                  <span className="grid h-8 w-14 place-items-center">
+                    {isCutout(v) ? <img src={v.photoUrl} alt="" className="anim-fade h-full w-full object-contain" /> : <Icon name="car" className="h-5 w-5 text-muted" />}
                   </span>
                   {vehicleTitle(v)}
                 </button>
@@ -970,7 +1004,7 @@ export default function Cars({
             <button
               type="button"
               onClick={() => setEdit(null)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl border border-dashed border-line bg-surface px-3.5 py-2.5 text-xs font-semibold text-muted transition hover:border-brand hover:text-brand"
+              className="inline-flex min-h-12 shrink-0 items-center gap-1.5 rounded-xl border border-dashed border-line px-3.5 text-xs font-semibold text-muted transition hover:border-brand hover:text-brand"
             >
               <Icon name="plus" className="h-4 w-4" /> خودروی جدید
             </button>
@@ -980,7 +1014,10 @@ export default function Cars({
 
           <div className="grid grid-cols-2 items-center gap-3 md:grid-cols-3">
             <Card className="col-span-2 !p-3.5 md:col-span-1">
-              <div className="text-xs text-muted">ثبت کارکرد جدید</div>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-xs font-medium text-muted">کارکرد فعلی</span>
+                <span className="num text-lg font-extrabold">{money(vehicle.odometer)} <span className="text-xs font-normal text-muted">کیلومتر</span></span>
+              </div>
               <form
                 key={vehicle.id}
                 className="mt-2 flex items-center gap-2"
@@ -994,7 +1031,7 @@ export default function Cars({
                 }}
               >
                 <div className="min-w-0 flex-1">
-                  <NumInput value={odo} onChange={setOdo} placeholder="کیلومتر فعلی" label="کارکرد جدید به کیلومتر" required />
+                  <NumInput value={odo} onChange={setOdo} placeholder="کارکرد جدید" label="کارکرد جدید به کیلومتر" required />
                 </div>
                 <Btn type="submit" s="sm">
                   ثبت
