@@ -1,93 +1,33 @@
 import CutoutWorker from "./car-cutout?worker&inline";
 import type { MaskInput, MaskResult } from "./car-cutout";
+import { editRealCarPhoto, resolveAutomaticCarPhoto, resolveManualRealCarPhoto, type ResolvedCarPhoto } from "./car-photo-service";
 import { PHOTO_SERVICE_URL, trackGeneration } from "./garage-image";
 import { getState, updateItem, type Vehicle } from "./store";
-import { brandToEnglish, modelToEnglish } from "./vehicles";
-import { safeHttpUrl, searchKey } from "./validators";
+import { safeHttpUrl } from "./validators";
 
+// Keep the cut2 prefix for previous app versions, but validate both old formats once.
 const MARK = "cut2|checked|";
 const LEGACY = /^cut[12]\|/;
 const MAX_SIDE = 1536;
 const CANVAS_W = 1200, CANVAS_H = 640, GROUND = 600;
-const NO_ORIGINAL = "عکس اصلی در نسخهٔ قبلی ذخیره نشده است. عکس استودیویی خودرو را بساز یا عکس جدیدی آپلود کن.";
-const BAD_IMAGE = "عکس خوانده نشد. فایل عکس را از دستگاه انتخاب کن.";
-const NO_MASK = "پس‌زمینهٔ این عکس به‌خوبی جدا نشد. عکس دیگری را امتحان کن.";
-const NO_REFERENCE = "عکس مناسبی برای این مدل پیدا نشد. می‌توانی عکس آن را از دستگاه خودت آپلود کنی.";
+const NO_ORIGINAL = "عکس اصلی در نسخهٔ قبلی ذخیره نشده است. برای اصلاح برش، عکس اصلی را دوباره بارگذاری کن.";
+const BAD_IMAGE = "عکس خوانده نشد. اگر از لینک استفاده کردی، فایل عکس را از دستگاه انتخاب کن.";
+const NO_MASK = "برش قابل‌اعتماد نبود. عکس قبلی تغییر نکرد.";
+const SAVED_SOURCE = "فعلاً برش مناسبی پیدا نشد. عکس اصلی محفوظ است.";
 
 export const isCutout = (v: Pick<Vehicle, "photoUrl" | "photoQuery">) =>
   Boolean(v.photoUrl && v.photoQuery?.startsWith(MARK));
 
-type PhotoInput = string | Blob;
+type PhotoInput = string | File;
 type CarSpec = Pick<Vehicle, "name" | "brand" | "brandEn" | "model" | "color" | "year">;
 type Result = { cut: boolean; warning?: string; cancelled?: boolean };
+type Candidate = Omit<ResolvedCarPhoto, "provider" | "url" | "source"> & {
+  url: PhotoInput;
+  provider?: Vehicle["photoProvider"];
+  source?: string;
+  legacy?: boolean;
+};
 
-/* ── کتابخانهٔ استودیویی: زاویهٔ ثابت نمای جلو سه‌ربع + نشان واقعی کارخانه ───────────── */
-export const STUDIO_CATALOG: { slug: string; label: string }[] = [
-  { slug: "samand-lx", label: "سمند" },
-  { slug: "mvm-315", label: "ام‌وی‌ام 315" },
-  { slug: "pride-111", label: "پراید 111" },
-  { slug: "peugeot-206", label: "پژو 206" },
-  { slug: "pride-sedan", label: "پراید ۱۳۱ و ۱۳۲" },
-  { slug: "dena", label: "دنا" },
-  { slug: "tiba", label: "تیبا" },
-  { slug: "toyota-corolla", label: "تویوتا کرولا" },
-  { slug: "hyundai-elantra", label: "هیوندای النترا" },
-  { slug: "tondar-90", label: "تندر ۹۰" },
-  { slug: "soren", label: "سورن و سورن پلاس" },
-  { slug: "quick", label: "کوییک" },
-  { slug: "peugeot-207", label: "پژو 207" },
-];
-
-export function studioSlugFor(v: CarSpec): string | null {
-  const brand = searchKey(`${v.brand ?? ""} ${v.brandEn ?? ""}`).toLowerCase();
-  const model = searchKey(v.model ?? "").toLowerCase();
-  const flat = (brand + searchKey(v.model ?? "") + searchKey(v.name ?? "")).toLowerCase();
-
-  // پراید هاچ‌بک 111 جدا از سدان 131 و 132
-  if (/پراید|pride/.test(brand) || /پراید|pride/.test(model)) {
-    if (model.includes("111") || model.includes("هاچ") || model.includes("hatch")) return "pride-111";
-    if (model.includes("151") || model.includes("158") || model.includes("وانت")) return null;
-    return "pride-sedan";
-  }
-
-  if (flat.includes("سورن") || flat.includes("soren")) return "soren";
-  if ((flat.includes("کوییک") || flat.includes("quik") || flat.includes("quick"))) return "quick";
-
-  if (flat.includes("سمند") || flat.includes("samand")) return "samand-lx";
-
-  const isMvm = /mvm|امویام/.test(brand) || /mvm|امویام/.test(flat);
-  if (isMvm && model.includes("315")) return "mvm-315";
-
-  const isPeugeot = brand.includes("پژو") || brand.includes("peugeot") || flat.includes("پژو");
-  if (isPeugeot && model.includes("207")) return "peugeot-207";
-  if (isPeugeot && model.includes("206") && !model.includes("صندوق") && !model.includes("sd")) return "peugeot-206";
-
-  if (flat.includes("دنا") || flat.includes("dena")) return "dena";
-
-  if (flat.includes("کرولا") || flat.includes("corolla")) {
-    return flat.includes("کراس") || flat.includes("cross") ? null : "toyota-corolla";
-  }
-  if ((brand.includes("تویوتا") || brand.includes("toyota")) && !model) return "toyota-corolla";
-
-  if (flat.includes("النترا") || flat.includes("elantra")) return "hyundai-elantra";
-
-  if ((flat.includes("تیبا") || flat.includes("tiba")) && !flat.includes("ساینا") && !flat.includes("saina")) return "tiba";
-
-  if (flat.includes("تندر") || flat.includes("tondar") || model === "l90") return "tondar-90";
-
-  return null;
-}
-
-function fromBase(rel: string) {
-  if (typeof document === "undefined") return `/${rel}`;
-  return new URL(rel, new URL(import.meta.env.BASE_URL, document.baseURI)).href;
-}
-
-export function studioPhotoUrl(slug: string) {
-  return fromBase(`studio/${slug}.webp`);
-}
-
-/* ── ابزار تصویر در مرورگر ─────────────────────────────────────────── */
 function surface(width: number, height: number) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -98,11 +38,11 @@ function surface(width: number, height: number) {
   return ctx;
 }
 
-async function readPhoto(src: PhotoInput) {
+async function readPhoto(src: PhotoInput | Blob) {
   const url = typeof src === "string" ? src : URL.createObjectURL(src);
   const img = new Image();
   try {
-    if (typeof src === "string" && !src.startsWith("data:") && !src.startsWith(location.origin)) {
+    if (typeof src === "string" && !/^data:image\/(jpeg|png|webp|avif|gif);/i.test(src)) {
       if (!safeHttpUrl(src)) throw new Error(BAD_IMAGE);
       img.crossOrigin = "anonymous";
       img.referrerPolicy = "no-referrer";
@@ -140,22 +80,22 @@ async function dataUrl(canvas: HTMLCanvasElement) {
   });
 }
 
-/* برش هوش مصنوعی سرویس عکس فقط اگر اتصال Images واقعاً فعال باشد؛ در غیر این صورت فقط مدل محلی */
+// A configured generation service is not necessarily an Images binding.
 let capability: { until: number; enabled: Promise<boolean> } | undefined;
-function hasCloudCutout() {
+export async function cutoutAvailable(): Promise<boolean> {
   if (navigator.onLine === false) return false;
   if (!capability || Date.now() >= capability.until) {
-    const enabled = fetch(PHOTO_SERVICE_URL, { cache: "no-store", signal: AbortSignal.timeout(2000) })
+    const enabled = fetch(PHOTO_SERVICE_URL, { cache: "no-store", signal: AbortSignal.timeout(2400) })
       .then(async response => response.ok && (await response.json()).cutout === true)
       .catch(() => false);
-    capability = { enabled, until: Date.now() + 120_000 };
+    capability = { enabled, until: Date.now() + 180_000 };
   }
   return capability.enabled;
 }
 
 async function cloudAlpha(canvas: HTMLCanvasElement, job: AbortSignal): Promise<ImageData | undefined> {
   try {
-    if (!await hasCloudCutout() || job.aborted) return;
+    if (!await cutoutAvailable() || job.aborted) return;
     const body = await encode(canvas, "image/jpeg");
     job.throwIfAborted();
     const timeout = AbortSignal.timeout(15_000);
@@ -170,14 +110,12 @@ async function cloudAlpha(canvas: HTMLCanvasElement, job: AbortSignal): Promise<
     scaled.drawImage(mask, 0, 0, canvas.width, canvas.height);
     return scaled.getImageData(0, 0, canvas.width, canvas.height);
   } catch {
+    // Offline, timeout or malformed output: the local model is independent of Cloudflare.
     return;
   }
 }
 
-function assetBase() {
-  return fromBase("garage-ai/");
-}
-
+// One inference session, even when several vehicles are opened in quick succession.
 let processor: Worker | undefined;
 let idleTimer: number | undefined;
 let queue = Promise.resolve();
@@ -194,7 +132,7 @@ function segment(input: MaskInput, signal: AbortSignal) {
     const fail = () => {
       clearTimeout(timeout);
       dispose();
-      reject(new Error("مدل برش روی دستگاه لود نشد؛ اتصال اینترنت را بررسی کن."));
+      reject(new Error("مدل برش در دسترس نیست. اتصال اینترنت یا فایل‌های مدل را بررسی کن."));
     };
     const timeout = window.setTimeout(fail, 75_000);
     worker.onerror = fail;
@@ -224,7 +162,7 @@ async function frame(result: MaskResult) {
   return dataUrl(out.canvas);
 }
 
-async function processPhoto(src: PhotoInput, signal: AbortSignal) {
+async function processPhoto(src: PhotoInput, signal: AbortSignal, legacy = false) {
   const ctx = await readPhoto(src);
   signal.throwIfAborted();
   const { width, height } = ctx.canvas;
@@ -232,123 +170,45 @@ async function processPhoto(src: PhotoInput, signal: AbortSignal) {
   let clear = 0;
   for (let i = 3; i < image.data.length; i += 4) if (image.data[i] < 24) clear++;
   const transparent = clear > width * height * 0.02;
+  const input: MaskInput = {
+    base: new URL("garage-ai/", new URL(import.meta.env.BASE_URL, document.baseURI)).href,
+    source: image,
+    kind: transparent ? (legacy ? "legacy" : "alpha") : "photo",
+  };
 
-  if (transparent) {
-    const mask = await segment({ base: assetBase(), source: image, kind: "alpha" }, signal);
-    return { url: mask ? await frame(mask) : undefined, ratio: width / height };
-  }
-
+  // Keep an unmasked, orientation-correct copy. Never flatten transparent uploads to JPEG.
   const [original, cloud] = await Promise.all([
-    dataUrl(ctx.canvas),
-    cloudAlpha(ctx.canvas, signal),
+    legacy && transparent ? undefined : dataUrl(ctx.canvas),
+    transparent ? undefined : cloudAlpha(ctx.canvas, signal),
   ]);
   signal.throwIfAborted();
-  const small = surface(320, 320);
-  small.drawImage(ctx.canvas, 0, 0, 320, 320);
-  const mask = await segment({
-    base: assetBase(), source: image, kind: "photo",
-    thumbnail: small.getImageData(0, 0, 320, 320), cloud,
-  }, signal);
-  signal.throwIfAborted();
-  if (!mask) return { original, ratio: width / height };
-  return { url: await frame(mask), original, ratio: mask.width / mask.height };
+  if (!transparent) {
+    const small = surface(320, 320);
+    small.drawImage(ctx.canvas, 0, 0, 320, 320);
+    input.thumbnail = small.getImageData(0, 0, 320, 320);
+    input.cloud = cloud;
+  }
+  let mask;
+  try {
+    mask = await segment(input, signal);
+  } catch (error) {
+    if (legacy || signal.aborted) throw error;
+    return { original, warning: error instanceof Error ? error.message : NO_MASK };
+  }
+  if (!mask) return { original, warning: NO_MASK };
+  if (legacy && transparent && typeof src === "string" && width === CANVAS_W && height === CANVAS_H) {
+    // Don't recompress a healthy, already framed legacy photo.
+    return { url: src, original, method: mask.method };
+  }
+  const url = await frame(mask);
+  return { url, original, method: mask.method };
 }
 
-export async function cutoutCar(src: PhotoInput) {
+export async function cutoutCar(src: string): Promise<string | null> {
   try { return (await processPhoto(src, new AbortController().signal)).url ?? null; }
   catch { return null; }
 }
 
-/* ── جستجوی مرجع واقعی فقط با نمای جلو (برای مدل‌های خارج کتابخانهٔ ۱۰تایی) ──────── */
-const REJECT_TITLE = /rear|hinten|back|arri[eè]re|traseira|side view|side-view|profile|interior|engine|logo|badge|emblem|wheel|hubcap|close.?up|abandoned|wreck|scrap|crash|accident|burn|rust|police|taxi|rally|racing|wrc|drift|bus\b|truck|lorry|\bvan\b|pickup/i;
-
-function modelTokensFor(v: CarSpec) {
-  const brandEn = brandToEnglish(v.brand, v.brandEn) || "car";
-  const modelEn = modelToEnglish(v.model) || "";
-  const cleanBrand = brandEn.split(" ").filter(w => !/^(iran|khodro)$/i.test(w)).slice(0, 2).join(" ") || brandEn;
-  const modelWords = modelEn.split(/\s+/).filter(Boolean);
-  const numeric = modelWords.find(w => /\d/.test(w));
-  const word = modelWords.find(w => /^[a-z]{3,}$/i.test(w) && !/^(sedan|car|plus|seda)$/i.test(w));
-  const token = numeric || word || modelWords[0] || "";
-  return { cleanBrand, modelEn: modelEn || token, token };
-}
-
-function tokenPresent(title: string, token: string) {
-  if (!token) return true;
-  return new RegExp(`(^|[^a-z0-9])${token.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i").test(title);
-}
-
-type RefItem = { url: string; source: string; score: number; title: string };
-
-async function findStudioReferences(spec: CarSpec, signal: AbortSignal): Promise<RefItem[]> {
-  const { cleanBrand, modelEn, token } = modelTokensFor(spec);
-  const queries = [
-    `${cleanBrand} ${modelEn} front left`,
-    `${cleanBrand} ${modelEn} front`,
-    ...(token ? [`${cleanBrand} ${token} car`] : []),
-  ].map(q => q.trim()).filter(q => q.length >= 3);
-
-  const found = new Map<string, RefItem>();
-  for (const q of queries) {
-    signal.throwIfAborted();
-    const params = new URLSearchParams({
-      action: "query",
-      generator: "search",
-      gsrsearch: `filetype:bitmap ${q}`,
-      gsrnamespace: "6",
-      gsrlimit: "24",
-      prop: "imageinfo",
-      iiprop: "url|size|mime",
-      iiurlwidth: "960",
-      origin: "*",
-      format: "json",
-    });
-    let pages: Record<string, { title?: string; imageinfo?: { thumburl?: string; url?: string; mime?: string; width?: number; height?: number; descriptionurl?: string }[] }> = {};
-    try {
-      const res = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`, {
-        headers: { Accept: "application/json" },
-        credentials: "omit",
-        signal: AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : signal,
-      });
-      if (!res.ok) continue;
-      pages = (await res.json())?.query?.pages ?? {};
-    } catch {
-      continue;
-    }
-    for (const p of Object.values(pages)) {
-      const ii = p.imageinfo?.[0];
-      const title: string = p.title ?? "";
-      if (!ii || !/image\/(jpeg|png)/i.test(ii.mime || "")) continue;
-      if (REJECT_TITLE.test(title)) continue;
-      if (!tokenPresent(title, token)) continue;
-      if (ii.width && ii.height && ii.width < ii.height * 1.12) continue;
-
-      const isFrontLeft = /front[_\s,-]*left/i.test(title);
-      const hasFront = /\bfront\b/i.test(title);
-      if (!hasFront && !isFrontLeft && !q.endsWith(" car")) continue;
-
-      let score = isFrontLeft ? 120 : hasFront ? 50 : 25;
-      if (/corolla/i.test(title) && /\bcross\b/i.test(title) && !/cross/i.test(modelEn)) continue;
-      score += /sedan|saloon/i.test(title) ? 12 : 0;
-      score += /lx|gl|sl|elx/i.test(title) ? 4 : 0;
-
-      const raw = ii.thumburl || ii.url || "";
-      const url = raw.split("?")[0];
-      if (!url) continue;
-      found.set(url, { url, source: ii.descriptionurl || "https://commons.wikimedia.org", score, title });
-    }
-    if ([...found.values()].some(x => x.score >= 120)) break;
-  }
-  return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 6);
-}
-
-async function fetchReferenceBlob(url: string, signal: AbortSignal) {
-  const res = await fetch(url.split("?")[0], { credentials: "omit", signal });
-  if (!res.ok) throw new Error(BAD_IMAGE);
-  return res.blob();
-}
-
-/* ── مدیریت کارها و ذخیره در وضعیت خودرو ─────────────────────────── */
 const jobs = new Map<string, { controller: AbortController; work: Promise<Result> }>();
 const attempts = new Map<string, { key: string; error?: string }>();
 const keyOf = (v: Vehicle) => `${v.photoQuery}|${v.photoUrl?.length}|${v.photoUrl?.slice(-80)}`;
@@ -372,146 +232,119 @@ export function originalPhoto(v: Vehicle) {
   return LEGACY.test(v.photoQuery ?? "") ? undefined : v.photoUrl;
 }
 
-function runJob(id: string, taskBody: (signal: AbortSignal, before: Vehicle) => Promise<boolean | "cancelled">) {
+async function recoverOriginal(v: Vehicle): Promise<Candidate> {
+  const source = v.photoSource;
+  const query = (v.photoQuery ?? "").replace(LEGACY, "");
+  const manual = v.photoProvider === "manual" || query === "manual";
+  if (source && (/^data:image\//i.test(source) || /^https:\/\/(upload|thumb)\.wikimedia\.org\//i.test(source))) {
+    if (!manual && v.photoProvider === "ai" && (v.color || query.startsWith("edit:"))) {
+      try { return await editRealCarPhoto(source, v); } catch { /* Use the real reference instead. */ }
+    }
+    return { url: source, source, query, provider: manual ? "manual" : "commons" };
+  }
+  // A flattened, damaged personal upload cannot be reconstructed from its alpha channel.
+  if (manual || (!v.brand && !v.model && !v.brandEn)) throw new Error(NO_ORIGINAL);
+  if (v.photoProvider === "commons") {
+    const real = await resolveManualRealCarPhoto(v);
+    if (real) return real;
+  }
+  if (v.photoProvider === "ai" || v.photoProvider === "commons") return resolveAutomaticCarPhoto(v);
+  throw new Error(NO_ORIGINAL);
+}
+
+function runJob(id: string, prepare: () => Promise<Candidate>, restoring = false): Promise<Result> {
+  const before = getState().vehicles.find(v => v.id === id);
+  if (!before) return Promise.resolve({ cut: false, cancelled: true });
   jobs.get(id)?.controller.abort();
   const controller = new AbortController();
   const { signal } = controller;
-  const cancelled: Result = { cut: false, cancelled: true };
-  const before = getState().vehicles.find(v => v.id === id);
-  if (!before) return Promise.resolve(cancelled);
+  const cancelled = { cut: false, cancelled: true };
+  const current = () => {
+    const now = getState().vehicles.find(v => v.id === id);
+    return !signal.aborted && now && now.photoUrl === before.photoUrl && now.photoQuery === before.photoQuery
+      && now.photoOriginal === before.photoOriginal && now.photoSource === before.photoSource
+      && now.brand === before.brand && now.model === before.model && now.color === before.color && now.year === before.year;
+  };
 
-  const task = (async (): Promise<Result> => {
+  const task = async (): Promise<Result> => {
+    let candidate = await prepare();
+    if (!current()) return cancelled;
+    let result: Awaited<ReturnType<typeof processPhoto>>;
     try {
-      const done = await taskBody(signal, before);
-      return !signal.aborted && done === true ? { cut: true } : cancelled;
+      result = await processPhoto(candidate.url, signal, candidate.legacy);
     } catch (error) {
-      if (signal.aborted) return cancelled;
-      const warning = error instanceof Error ? error.message : NO_MASK;
-      attempts.set(id, { key: keyOf(before), error: warning });
-      return { cut: false, warning };
+      if (!candidate.legacy || signal.aborted || !(error instanceof Error) || error.message !== BAD_IMAGE) throw error;
+      result = { original: undefined, warning: BAD_IMAGE };
     }
-  })();
+    if (!current()) return cancelled;
+    if (!result.url && candidate.legacy) {
+      candidate = await recoverOriginal(before);
+      if (!current()) return cancelled;
+      result = await processPhoto(candidate.url, signal);
+    }
+    if (!current()) return cancelled;
+    if (!result.url) {
+      // Don't replace a working photo. A first upload can still be recovered after an outage.
+      if (!before.photoUrl && result.original) {
+        const saved = {
+          photoUrl: result.original, photoSource: candidate.source,
+          photoProvider: candidate.provider, photoQuery: candidate.query,
+        };
+        attempts.set(id, { key: keyOf({ ...before, ...saved }), error: SAVED_SOURCE });
+        updateItem("vehicles", id, saved);
+        return { cut: false, warning: SAVED_SOURCE };
+      }
+      throw new Error(result.warning || NO_MASK);
+    }
+    attempts.delete(id);
+    updateItem("vehicles", id, {
+      photoUrl: result.url,
+      photoOriginal: result.original,
+      photoProvider: candidate.provider,
+      photoSource: candidate.source,
+      photoQuery: `${MARK}${result.method}|${candidate.query}`,
+    });
+    return { cut: true, warning: candidate.editWarning };
+  };
 
+  const finished = task().catch((error): Result => {
+    if (!current()) return cancelled;
+    const warning = error instanceof Error ? error.message : NO_MASK;
+    if (restoring || (before.photoUrl && !isCutout(before) && !photoIssue(before))) {
+      attempts.set(id, { key: keyOf(before), error: warning });
+    }
+    return { cut: false, warning };
+  });
   const aborted = new Promise<Result>(resolve => signal.addEventListener("abort", () => resolve(cancelled), { once: true }));
-  const work = trackGeneration(id, Promise.race([task, aborted]).finally(() => {
+  const work = trackGeneration(id, Promise.race([finished, aborted]).finally(() => {
     if (jobs.get(id)?.controller === controller) jobs.delete(id);
   }));
   jobs.set(id, { controller, work });
   return work;
 }
 
-function currentPhoto(id: string) {
-  return getState().vehicles.find(v => v.id === id);
-}
-
-export function applyStudioTemplate(id: string) {
-  const v = currentPhoto(id);
-  if (!v) return null;
-  const slug = studioSlugFor(v);
-  if (!slug) return null;
-  jobs.get(id)?.controller.abort();
-  attempts.delete(id);
-  updateItem("vehicles", id, {
-    photoUrl: studioPhotoUrl(slug),
-    photoOriginal: undefined,
-    photoSource: undefined,
-    photoProvider: "ai",
-    photoQuery: `${MARK}studio|${slug}`,
-  });
-  return slug;
-}
-
 export function generateCarPhoto(id: string, spec: CarSpec) {
-  return runJob(id, async (signal) => {
-    const slug = studioSlugFor(spec);
-    if (slug) {
-      if (signal.aborted) return false;
-      applyStudioTemplate(id);
-      return true;
-    }
-
-    // مدل‌های بیرون از کتابخانه: عکس واقعی نمای جلو با لوگوی واقعی خودش از پس‌زمینه جدا می‌شود
-    const refs = await findStudioReferences(spec, signal);
-    if (!refs.length) throw new Error(NO_REFERENCE);
-    for (const ref of refs) {
-      if (signal.aborted) return false;
-      try {
-        const blob = await fetchReferenceBlob(ref.url, signal);
-        const beforeNow = currentPhoto(id);
-        if (signal.aborted || !beforeNow) return false;
-        const res = await processPhoto(blob, signal);
-        if (signal.aborted || !res.url) continue;
-        if (res.ratio !== undefined && (res.ratio < 1.2 || res.ratio > 4.2)) continue;
-        attempts.delete(id);
-        updateItem("vehicles", id, {
-          photoUrl: res.url,
-          photoOriginal: res.original,
-          photoProvider: "commons",
-          photoSource: ref.source,
-          photoQuery: `${MARK}ref|${ref.title}`,
-        });
-        return true;
-      } catch {
-        continue;
-      }
-    }
-    throw new Error(NO_REFERENCE);
-  });
+  return runJob(id, () => resolveAutomaticCarPhoto(spec));
 }
 
 export function saveOwnCarPhoto(id: string, src: PhotoInput) {
-  return runJob(id, async (signal, before) => {
-    const res = await processPhoto(src, signal);
-    if (signal.aborted) return false;
-    if (!res.url) throw new Error(NO_MASK);
-    const now = currentPhoto(id);
-    if (!now || now.photoUrl !== before.photoUrl) return false;
-    attempts.delete(id);
-    updateItem("vehicles", id, {
-      photoUrl: res.url,
-      photoOriginal: res.original,
-      photoProvider: "manual",
-      photoSource: undefined,
-      photoQuery: `${MARK}manual`,
-    });
-    return true;
-  });
+  return runJob(id, async () => ({ url: src, provider: "manual", query: "manual" }));
 }
 
 export function ensureCarCutout(v: Vehicle, onlineRetry = false) {
-  const now = currentPhoto(v.id);
-  if (!now || now.photoUrl !== v.photoUrl || now.photoQuery !== v.photoQuery) return null;
+  if (!v.photoUrl || isCutout(v)) return null;
+  if (getState().vehicles.find(item => item.id === v.id)?.photoUrl !== v.photoUrl) return null;
   const active = jobs.get(v.id);
   if (active) return active.work;
-
-  const slug = studioSlugFor(now);
-  const isManualPhoto = now.photoProvider === "manual" && isCutout(now);
-
-  // مدل‌های دارای قالب استودیویی (به جز عکس شخصی کاربر) همیشه قالب استاندارد خودشان را می‌گیرند
-  if (slug && !isManualPhoto && !now.photoQuery?.includes(`studio|${slug}`)) {
-    applyStudioTemplate(v.id);
-    return null;
-  }
-  if (isCutout(now)) return null;
-
-  if (!now.photoUrl) {
-    if (now.photoProvider === "manual") return null;
-    if (slug) { applyStudioTemplate(v.id); return null; }
-    return generateCarPhoto(now.id, now);
-  }
-  const issue = photoIssue(now);
+  const issue = photoIssue(v);
   if (issue && (!onlineRetry || issue === NO_ORIGINAL)) return null;
-  return runJob(now.id, async (signal, before) => {
-    const res = await processPhoto(now.photoUrl!, signal);
-    if (signal.aborted) return false;
-    if (!res.url) throw new Error(NO_MASK);
-    attempts.delete(v.id);
-    updateItem("vehicles", v.id, {
-      photoUrl: res.url,
-      photoOriginal: res.original ?? before.photoOriginal,
-      photoProvider: before.photoProvider ?? "manual",
-      photoQuery: `${MARK}manual`,
-    });
-    return true;
-  });
+  const legacy = LEGACY.test(v.photoQuery ?? "");
+  const candidate: Candidate = {
+    url: v.photoOriginal || v.photoUrl,
+    source: v.photoSource,
+    provider: v.photoProvider,
+    query: (v.photoQuery ?? "").replace(LEGACY, ""),
+    legacy: legacy && !v.photoOriginal,
+  };
+  return runJob(v.id, async () => candidate, true);
 }
