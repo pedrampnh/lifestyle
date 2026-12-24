@@ -127,7 +127,7 @@ export function GarageHero({ v, onEdit, onPhoto }: Props) {
           <div className="flex flex-wrap items-center justify-center gap-2">
             {canGenerate && (
               <button type="button" onClick={() => void prepare()} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-brand-ink transition active:scale-95">
-                <Icon name="spark" className="h-4 w-4" /> ساخت عکس با هوش مصنوعی
+                <Icon name="spark" className="h-4 w-4" /> دریافت عکس استودیویی
               </button>
             )}
             <button type="button" onClick={() => file.current?.click()} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand-soft px-4 text-xs font-bold text-brand transition active:scale-95">
