@@ -6,7 +6,7 @@ import { findArea, templateTabLabel, GARAGE_OTHER_TEMPLATES, matchesTemplateTitl
 import { fa, formatJalali, relativeDays, todayISO } from "@/lib/jalali";
 import { BRANDS, COLORS, FUELS, MODEL_SUGGESTIONS, OTHER, vehicleTitle } from "@/lib/vehicles";
 import { PHOTO_FAILED_MESSAGE, useGenerating } from "@/lib/garage-image";
-import { cancelCarPhotoJobs, ensureCarCutout, generateCarPhoto, isCutout, originalPhoto, saveOwnCarPhoto } from "@/lib/car-studio";
+import { cancelCarPhotoJobs, ensureCarCutout, generateCarPhoto, isCutout, originalPhoto, saveOwnCarPhoto, studioPhotoUrl, studioSlugFor } from "@/lib/car-studio";
 import { Badge, Btn, Card, DateInput, Empty, Field, Form, Icon, IconBtn, Modal, NumInput, PageHeader, Stat, Tabs, confirmDelete, inputCls, money, toast, toman } from "../ui";
 import { PeriodicList } from "./Periodic";
 import { DatesList } from "./Dates";
@@ -39,7 +39,8 @@ function otherTabOf(log: LogEntry & { areaTab?: string }) {
 async function autoPhoto(id: string, v: { name: string; brand?: string; brandEn?: string; model?: string; color?: string; year?: string }) {
   try {
     const result = await generateCarPhoto(id, v);
-    if (!result.cancelled) toast(result.warning ?? "عکس خودرو آماده شد.");
+    if (result.cancelled || !result.cut) return;
+    if (!result.warning) return; // قالب استودیویی سریع است و پیام تکراری لازم ندارد
   } catch (error) {
     toast(error instanceof Error ? error.message : PHOTO_FAILED_MESSAGE);
   }
@@ -230,7 +231,7 @@ export function VehicleForm({ initial, onClose, onCreated }: { initial?: Vehicle
       <Field label="یادداشت">
         <input className={inputCls} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="بیمه‌نامه، نمایندگی، توضیح…" />
       </Field>
-      <p className="text-xs leading-5 text-muted">عکس خودرو از روی سازنده، مدل و رنگ ساخته می‌شود؛ همین مشخصات به سرویس عکس فرستاده می‌شود.</p>
+      <p className="text-xs leading-5 text-muted">عکس خودرو از زاویهٔ ثابت استودیو همراه با نشان واقعی کارخانه نمایش داده می‌شود و پس‌زمینه ندارد.</p>
     </Form>
   );
 }
@@ -264,7 +265,7 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
     }
   };
 
-  const generate = () => run("در حال ساخت عکس و جدا کردن پس‌زمینه…", () => generateCarPhoto(vehicle.id, vehicle));
+  const generate = () => run("در حال آماده‌سازی عکس استودیویی خودرو…", () => generateCarPhoto(vehicle.id, vehicle));
 
   const saveUrl = () => {
     const v = url.trim();
@@ -306,7 +307,7 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
       )}
       <Btn onClick={generate} disabled={working || (!vehicle.brand && !vehicle.brandEn && !vehicle.model)} className="w-full">
         <Icon name="spark" className="h-4 w-4" />
-        {working ? "در حال آماده‌سازی…" : "ساخت عکس با هوش مصنوعی"}
+        {working ? "در حال آماده‌سازی…" : "دریافت عکس استودیویی (همان زاویه)"}
       </Btn>
       <Btn v="soft" onClick={() => fileRef.current?.click()} disabled={busy} className="w-full">
         <Icon name="upload" className="h-4 w-4" /> آپلود عکس خودم
@@ -326,7 +327,7 @@ function PhotoManager({ vehicle, onClose }: { vehicle: Vehicle; onClose: () => v
           </Btn>
         </div>
       </details>
-      <p className="text-xs leading-6 text-muted">پس‌زمینه به‌صورت خودکار با Cloudflare یا روی همین دستگاه حذف می‌شود. نسخهٔ قبل از برش هم نگه داشته می‌شود.</p>
+      <p className="text-xs leading-6 text-muted">مدل‌های کتابخانهٔ استودیو از همان زاویه و با نشان واقعی نشان داده می‌شوند؛ برای مدل‌های دیگر هم عکس واقعی خودرو از پس‌زمینه جدا می‌شود تا لوگوی اصلی حفظ شود.</p>
       {vehicle.photoUrl && (
         <Btn v="danger" s="sm" onClick={remove} className="w-full">
           حذف عکس
@@ -994,8 +995,14 @@ export default function Cars({
                   onClick={() => { setSel(v.id); setOdo(undefined); }}
                   className={`flex min-h-12 shrink-0 items-center gap-2 rounded-xl border py-1.5 pl-4 pr-2 text-sm transition active:scale-95 ${on ? "border-brand/80 bg-brand-soft font-bold text-brand" : "border-line bg-surface text-muted hover:border-brand/50 hover:text-ink"}`}
                 >
-                  <span className="grid h-8 w-14 place-items-center">
-                    {isCutout(v) ? <img src={v.photoUrl} alt="" className="anim-fade h-full w-full object-contain" /> : <Icon name="car" className="h-5 w-5 text-muted" />}
+                  <span className="grid h-8 w-14 shrink-0 place-items-center overflow-hidden rounded-lg">
+                    {v.photoUrl ? (
+                      <img src={v.photoUrl} alt="" className={`h-full w-full ${isCutout(v) ? "object-contain" : "rounded-md object-cover"}`} />
+                    ) : studioSlugFor(v) ? (
+                      <img src={studioPhotoUrl(studioSlugFor(v)!)} alt="" className="h-full w-full object-contain" />
+                    ) : (
+                      <Icon name="car" className="h-5 w-5 text-muted" />
+                    )}
                   </span>
                   {vehicleTitle(v)}
                 </button>
