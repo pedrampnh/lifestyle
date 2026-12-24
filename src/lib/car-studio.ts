@@ -1,313 +1,350 @@
-/* قالب یکسان عکس خودرو: هر عکس (ساختهٔ هوش مصنوعی یا آپلود کاربر) با مدل هوش مصنوعیِ سرویس عکس
- * از پس‌زمینه جدا می‌شود و روی یک بوم شفاف با اندازه و خط زمین ثابت می‌نشیند.
- * برش فقط با همان مدل انجام می‌شود: اگر سرویس در دسترس نباشد عکس اصلی دست‌نخورده می‌ماند و بعداً
- * خودکار بریده می‌شود. هیچ برش تقریبیِ داخل مرورگر در کار نیست، چون روی عکس واقعی خودرو را خراب می‌کرد. */
-import { resolveAutomaticCarPhoto } from "./car-photo-service";
+import CutoutWorker from "./car-cutout?worker&inline";
+import type { MaskInput, MaskResult } from "./car-cutout";
+import { editRealCarPhoto, resolveAutomaticCarPhoto, resolveManualRealCarPhoto, type ResolvedCarPhoto } from "./car-photo-service";
 import { PHOTO_SERVICE_URL, trackGeneration } from "./garage-image";
 import { getState, updateItem, type Vehicle } from "./store";
+import { safeHttpUrl } from "./validators";
 
-const MARK = "cut2|"; // برش با مدل هوش مصنوعی
-const OLD_MARK = "cut1|"; // نسخهٔ قبل؛ ممکن است با روش ضعیف داخل مرورگر بریده شده باشد
+// Keep the cut2 prefix for previous app versions, but validate both old formats once.
+const MARK = "cut2|checked|";
+const LEGACY = /^cut[12]\|/;
+const MAX_SIDE = 1536;
+const CANVAS_W = 1200, CANVAS_H = 640, GROUND = 600;
+const NO_ORIGINAL = "عکس اصلی در نسخهٔ قبلی ذخیره نشده است. برای اصلاح برش، عکس اصلی را دوباره بارگذاری کن.";
+const BAD_IMAGE = "عکس خوانده نشد. اگر از لینک استفاده کردی، فایل عکس را از دستگاه انتخاب کن.";
+const NO_MASK = "برش قابل‌اعتماد نبود. عکس قبلی تغییر نکرد.";
+const SAVED_SOURCE = "فعلاً برش مناسبی پیدا نشد. عکس اصلی محفوظ است.";
 
-/** عکس شفافِ قاب‌بندی‌شده است (قدیمی یا جدید) */
-export const isCutout = (v: Pick<Vehicle, "photoUrl" | "photoQuery">) => Boolean(v.photoUrl && /^cut[12]\|/.test(v.photoQuery ?? ""));
+export const isCutout = (v: Pick<Vehicle, "photoUrl" | "photoQuery">) =>
+  Boolean(v.photoUrl && v.photoQuery?.startsWith(MARK));
 
-const CANVAS_W = 1200;
-const CANVAS_H = 640;
-const GROUND = 600; // خط زمین: پایین لاستیک‌ها
+type PhotoInput = string | File;
+type CarSpec = Pick<Vehicle, "name" | "brand" | "brandEn" | "model" | "color" | "year">;
+type Result = { cut: boolean; warning?: string; cancelled?: boolean };
+type Candidate = Omit<ResolvedCarPhoto, "provider" | "url" | "source"> & {
+  url: PhotoInput;
+  provider?: Vehicle["photoProvider"];
+  source?: string;
+  legacy?: boolean;
+};
 
-/* ---------- وضعیت سرویس برش ---------- */
-let probe: { at: number; ok?: boolean; pending: Promise<boolean> } | null = null;
-
-/** آیا سرویس عکس قابلیت برش دارد (اتصال IMAGES در Worker)؟ پاسخ منفی هر ۳۰ ثانیه دوباره بررسی می‌شود. */
-export function cutoutAvailable(): Promise<boolean> {
-  if (probe && (probe.ok !== false || Date.now() - probe.at < 30_000)) return probe.pending;
-  const entry: NonNullable<typeof probe> = { at: Date.now(), pending: Promise.resolve(false) };
-  entry.pending = fetch(PHOTO_SERVICE_URL, { signal: AbortSignal.timeout(12_000) })
-    .then((res) => (res.ok ? res.json() : null))
-    .then((info: { cutout?: unknown } | null) => info?.cutout === true)
-    .catch(() => false)
-    .then((ok) => {
-      entry.ok = ok;
-      entry.at = Date.now();
-      return ok;
-    });
-  probe = entry;
-  return entry.pending;
-}
-
-/* ---------- ابزار تصویر ---------- */
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    if (!src.startsWith("data:") && !src.startsWith("blob:")) img.crossOrigin = "anonymous";
-    const timer = window.setTimeout(() => reject(new Error("image timeout")), 30_000);
-    img.onload = () => {
-      window.clearTimeout(timer);
-      resolve(img);
-    };
-    img.onerror = () => {
-      window.clearTimeout(timer);
-      reject(new Error("image load failed"));
-    };
-    img.src = src;
-  });
-}
-
-function canvasOf(width: number, height: number) {
+function surface(width: number, height: number) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("canvas unavailable");
-  return { canvas, ctx };
+  if (!ctx) throw new Error(BAD_IMAGE);
+  ctx.imageSmoothingQuality = "high";
+  return ctx;
 }
 
-/** گسترش ماسک به اندازهٔ r پیکسل (برای بستن شکاف‌های باریک مثل پایهٔ آینه و آنتن) */
-function dilate(mask: Uint8Array, w: number, h: number, r: number) {
-  const a = new Uint8Array(mask.length);
-  const b = new Uint8Array(mask.length);
-  for (let y = 0; y < h; y++) {
-    let d = r + 1;
-    for (let x = 0, i = y * w; x < w; x++, i++) {
-      d = mask[i] ? 0 : d + 1;
-      if (d <= r) a[i] = 1;
-    }
-    d = r + 1;
-    for (let x = w - 1, i = y * w + w - 1; x >= 0; x--, i--) {
-      d = mask[i] ? 0 : d + 1;
-      if (d <= r) a[i] = 1;
-    }
-  }
-  for (let x = 0; x < w; x++) {
-    let d = r + 1;
-    for (let y = 0, i = x; y < h; y++, i += w) {
-      d = a[i] ? 0 : d + 1;
-      if (d <= r) b[i] = 1;
-    }
-    d = r + 1;
-    for (let y = h - 1, i = (h - 1) * w + x; y >= 0; y--, i -= w) {
-      d = a[i] ? 0 : d + 1;
-      if (d <= r) b[i] = 1;
-    }
-  }
-  return b;
-}
-
-/** خروجی شفاف مدل را تمیز می‌کند و خودرو را روی بوم استاندارد می‌گذارد؛ اگر برش معتبر نباشد null.
- * فقط بزرگ‌ترین تکهٔ پیوسته (خودرو) می‌ماند؛ تکه‌های جدا و ته‌ماندهٔ کم‌رنگ پس‌زمینه حذف می‌شوند. */
-function frameCar(img: HTMLImageElement): string | null {
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
-  if (w < 32 || h < 32) return null;
-  const source = canvasOf(w, h);
-  source.ctx.drawImage(img, 0, 0);
-  const image = source.ctx.getImageData(0, 0, w, h);
-  const data = image.data;
-  const n = w * h;
-
-  const solid = new Uint8Array(n);
-  for (let i = 0; i < n; i++) if (data[i * 4 + 3] >= 128) solid[i] = 1;
-  const wide = dilate(solid, w, h, Math.max(2, Math.round(Math.max(w, h) / 320)));
-
-  // برچسب‌گذاری تکه‌های پیوسته و انتخاب بزرگ‌ترین
-  const label = new Int32Array(n);
-  const stack = new Int32Array(n);
-  let best = 0;
-  let bestArea = 0;
-  let count = 0;
-  for (let start = 0; start < n; start++) {
-    if (!wide[start] || label[start]) continue;
-    const id = ++count;
-    let top = 0;
-    let area = 0;
-    stack[top++] = start;
-    label[start] = id;
-    while (top > 0) {
-      const i = stack[--top];
-      area += solid[i];
-      const x = i % w;
-      if (x > 0 && wide[i - 1] && !label[i - 1]) {
-        label[i - 1] = id;
-        stack[top++] = i - 1;
-      }
-      if (x < w - 1 && wide[i + 1] && !label[i + 1]) {
-        label[i + 1] = id;
-        stack[top++] = i + 1;
-      }
-      if (i >= w && wide[i - w] && !label[i - w]) {
-        label[i - w] = id;
-        stack[top++] = i - w;
-      }
-      if (i < n - w && wide[i + w] && !label[i + w]) {
-        label[i + w] = id;
-        stack[top++] = i + w;
-      }
-    }
-    if (area > bestArea) {
-      bestArea = area;
-      best = id;
-    }
-  }
-  // خودرو باید بخش معناداری از قاب باشد و پس‌زمینه هم واقعاً حذف شده باشد
-  if (bestArea < n * 0.03 || bestArea > n * 0.92) return null;
-
-  let x0 = w;
-  let y0 = h;
-  let x1 = -1;
-  let y1 = -1;
-  for (let i = 0; i < n; i++) {
-    const raw = label[i] === best ? data[i * 4 + 3] : 0;
-    // لبهٔ خیلی کم‌رنگ رنگ پس‌زمینهٔ قدیمی را دارد و روی زمینهٔ اپ هاله می‌شود؛ کمی جمع می‌شود
-    const alpha = raw <= 40 ? 0 : Math.min(255, Math.round((raw - 40) * 1.275));
-    data[i * 4 + 3] = alpha;
-    if (alpha < 24) continue;
-    const x = i % w;
-    const y = (i - x) / w;
-    if (x < x0) x0 = x;
-    if (x > x1) x1 = x;
-    if (y < y0) y0 = y;
-    if (y > y1) y1 = y;
-  }
-  if (x1 < x0 || y1 < y0) return null;
-  source.ctx.putImageData(image, 0, 0);
-
-  const bw = x1 - x0 + 1;
-  const bh = y1 - y0 + 1;
-  const scale = Math.min((CANVAS_W - 80) / bw, (GROUND - 30) / bh);
-  const out = canvasOf(CANVAS_W, CANVAS_H);
-  out.ctx.imageSmoothingQuality = "high";
-  out.ctx.drawImage(source.canvas, x0, y0, bw, bh, (CANVAS_W - bw * scale) / 2, GROUND - bh * scale, bw * scale, bh * scale);
-  return out.canvas.toDataURL("image/webp", 0.88);
-}
-
-/* علت برش‌نشدنِ آخرین تلاش هر خودرو، برای نمایش به مالک برنامه */
-let lastFailure = "";
-const failures = new Map<string, string>();
-export const cutoutFailureOf = (id: string) => failures.get(id) ?? "";
-const noteResult = (id: string, cut: string | null) => (cut || !lastFailure ? failures.delete(id) : failures.set(id, lastFailure));
-
-/** برش با مدل هوش مصنوعی سرویس عکس؛ اگر سرویس فعال نباشد یا برش معتبر نباشد null (عکس اصلی حفظ می‌شود) */
-export async function cutoutCar(src: string): Promise<string | null> {
-  lastFailure = "";
+async function readPhoto(src: PhotoInput | Blob) {
+  const url = typeof src === "string" ? src : URL.createObjectURL(src);
+  const img = new Image();
   try {
-    if (!(await cutoutAvailable())) return null;
-    const img = await loadImage(src);
-    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
-    const { canvas, ctx } = canvasOf(Math.round(img.naturalWidth * scale), Math.round(img.naturalHeight * scale));
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-    if (!jpeg) return null;
-    const res = await fetch(PHOTO_SERVICE_URL, {
-      method: "POST",
-      headers: { "Content-Type": "image/jpeg" },
-      body: jpeg,
-      signal: AbortSignal.timeout(60_000),
+    if (typeof src === "string" && !/^data:image\/(jpeg|png|webp|avif|gif);/i.test(src)) {
+      if (!safeHttpUrl(src)) throw new Error(BAD_IMAGE);
+      img.crossOrigin = "anonymous";
+      img.referrerPolicy = "no-referrer";
+    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { img.src = ""; reject(new Error(BAD_IMAGE)); }, 20_000);
+      img.onload = () => { clearTimeout(timer); resolve(); };
+      img.onerror = () => { clearTimeout(timer); reject(new Error(BAD_IMAGE)); };
+      img.src = url;
     });
-    if (!res.ok || !res.headers.get("Content-Type")?.startsWith("image/png")) {
-      console.warn("[car-cutout] service response", res.status);
-      lastFailure = `سرویس برش خطای ${res.status} داد`;
-      return null;
-    }
-    const url = URL.createObjectURL(await res.blob());
-    try {
-      const framed = frameCar(await loadImage(url));
-      if (!framed) lastFailure = "خودرو در این عکس تشخیص داده نشد";
-      return framed;
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  } catch (error) {
-    console.warn("[car-cutout]", error);
-    lastFailure = "عکس خوانده نشد یا ارتباط با سرویس برقرار نشد";
-    return null;
+    const w = img.naturalWidth, h = img.naturalHeight;
+    if (!w || !h || w * h > 60_000_000) throw new Error(BAD_IMAGE);
+    const ratio = Math.min(1, MAX_SIDE / Math.max(w, h));
+    const ctx = surface(Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)));
+    ctx.drawImage(img, 0, 0, ctx.canvas.width, ctx.canvas.height);
+    return ctx;
+  } finally {
+    if (typeof src !== "string") URL.revokeObjectURL(url);
   }
 }
 
-/* فقط آخرین کار هر خودرو اجازهٔ ذخیره دارد (مثلاً وقتی رنگ دوباره عوض شده یا عکس حذف شده) */
-const jobs = new Map<string, number>();
-function startJob(id: string) {
-  const n = (jobs.get(id) ?? 0) + 1;
-  jobs.set(id, n);
-  const before = getState().vehicles.find((v) => v.id === id)?.photoUrl;
-  return () => jobs.get(id) === n && getState().vehicles.find((v) => v.id === id)?.photoUrl === before;
-}
-export const cancelCarPhotoJobs = (id: string) => void startJob(id);
-
-type CarSpec = Pick<Vehicle, "name" | "brand" | "brandEn" | "model" | "color" | "year">;
-
-/** ساخت عکس بر اساس نام، مدل و رنگ، سپس برش و قاب‌بندی */
-export function generateCarPhoto(id: string, spec: CarSpec) {
-  const isCurrent = startJob(id);
-  return trackGeneration(
-    id,
-    (async () => {
-      const p = await resolveAutomaticCarPhoto(spec);
-      const cut = await cutoutCar(p.url);
-      noteResult(id, cut);
-      if (isCurrent()) {
-        updateItem("vehicles", id, {
-          photoUrl: cut ?? p.url,
-          photoSource: p.source,
-          photoQuery: cut ? MARK + p.query : p.query,
-          photoProvider: p.provider,
-        });
-      }
-      return { cut: Boolean(cut), warning: p.editWarning };
-    })(),
-  );
-}
-
-/** عکس خود کاربر (فایل یا آدرس): برش و ذخیره؛ اگر برش نشد همان عکس اصلی ذخیره می‌شود تا بعداً بریده شود */
-export function saveOwnCarPhoto(id: string, src: string) {
-  const isCurrent = startJob(id);
-  return trackGeneration(
-    id,
-    (async () => {
-      const cut = await cutoutCar(src);
-      noteResult(id, cut);
-      if (isCurrent()) {
-        updateItem("vehicles", id, {
-          photoUrl: cut ?? src,
-          photoSource: undefined,
-          photoQuery: cut ? MARK + "manual" : undefined,
-          photoProvider: "manual",
-        });
-      }
-      return { cut: Boolean(cut) };
-    })(),
-  );
-}
-
-/* بدون دخالت کاربر، هر بار که خودرو دیده می‌شود:
- * - عکس برش‌نخورده با مدل بریده می‌شود؛
- * - برش‌های نسخهٔ قبل (که اصلشان نگه داشته نشده) اگر از مشخصات خودرو ساخته شده بودند، از نو ساخته و بریده می‌شوند.
- * عکسی که خود کاربر آپلود کرده و با نسخهٔ قبل بریده شده، قابل بازسازی نیست و همان می‌ماند تا دوباره آپلود شود. */
-const attempted = new Set<string>();
-export function ensureCarCutout(v: Vehicle) {
-  const src = v.photoUrl;
-  const query = v.photoQuery ?? "";
-  if (!src || query.startsWith(MARK)) return;
-  const key = `${v.id}|${src.length}|${src.slice(-48)}`;
-  if (attempted.has(key)) return;
-  attempted.add(key);
-  void cutoutAvailable().then(async (ok): Promise<void> => {
-    if (!ok) {
-      attempted.delete(key); // سرویس برش هنوز فعال نیست؛ دفعهٔ بعد دوباره بررسی می‌شود
-      return;
-    }
-    if (query.startsWith(OLD_MARK)) {
-      if (v.photoProvider === "manual" || !(v.brand || v.brandEn || v.model)) return;
-      await generateCarPhoto(v.id, v).catch(() => undefined);
-      return;
-    }
-    const isCurrent = startJob(v.id);
-    await trackGeneration(
-      v.id,
-      cutoutCar(src).then((cut) => {
-        noteResult(v.id, cut);
-        if (cut && isCurrent()) updateItem("vehicles", v.id, { photoUrl: cut, photoQuery: MARK + query });
-      }),
-    ).catch(() => undefined);
+function encode(canvas: HTMLCanvasElement, mime = "image/webp") {
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(BAD_IMAGE)), mime, 0.94);
   });
+}
+
+async function dataUrl(canvas: HTMLCanvasElement) {
+  const blob = await encode(canvas);
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error(BAD_IMAGE));
+    reader.readAsDataURL(blob);
+  });
+}
+
+// A configured generation service is not necessarily an Images binding.
+let capability: { until: number; enabled: Promise<boolean> } | undefined;
+export async function cutoutAvailable(): Promise<boolean> {
+  if (navigator.onLine === false) return false;
+  if (!capability || Date.now() >= capability.until) {
+    const enabled = fetch(PHOTO_SERVICE_URL, { cache: "no-store", signal: AbortSignal.timeout(2400) })
+      .then(async response => response.ok && (await response.json()).cutout === true)
+      .catch(() => false);
+    capability = { enabled, until: Date.now() + 180_000 };
+  }
+  return capability.enabled;
+}
+
+async function cloudAlpha(canvas: HTMLCanvasElement, job: AbortSignal): Promise<ImageData | undefined> {
+  try {
+    if (!await cutoutAvailable() || job.aborted) return;
+    const body = await encode(canvas, "image/jpeg");
+    job.throwIfAborted();
+    const timeout = AbortSignal.timeout(15_000);
+    const response = await fetch(PHOTO_SERVICE_URL, {
+      method: "POST", body, headers: { "Content-Type": body.type },
+      signal: AbortSignal.any ? AbortSignal.any([job, timeout]) : timeout,
+    });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("image/png")) return;
+    const mask = (await readPhoto(await response.blob())).canvas;
+    if (Math.abs(mask.width * canvas.height / (mask.height * canvas.width) - 1) > 0.02) return;
+    const scaled = surface(canvas.width, canvas.height);
+    scaled.drawImage(mask, 0, 0, canvas.width, canvas.height);
+    return scaled.getImageData(0, 0, canvas.width, canvas.height);
+  } catch {
+    // Offline, timeout or malformed output: the local model is independent of Cloudflare.
+    return;
+  }
+}
+
+// One inference session, even when several vehicles are opened in quick succession.
+let processor: Worker | undefined;
+let idleTimer: number | undefined;
+let queue = Promise.resolve();
+function dispose() {
+  processor?.terminate();
+  processor = undefined;
+}
+
+function segment(input: MaskInput, signal: AbortSignal) {
+  const work = queue.then(() => new Promise<MaskResult | null>((resolve, reject) => {
+    if (signal.aborted) return resolve(null);
+    clearTimeout(idleTimer);
+    const worker = processor ??= new CutoutWorker();
+    const fail = () => {
+      clearTimeout(timeout);
+      dispose();
+      reject(new Error("مدل برش در دسترس نیست. اتصال اینترنت یا فایل‌های مدل را بررسی کن."));
+    };
+    const timeout = window.setTimeout(fail, 75_000);
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = ({ data }) => {
+      if (data.error) return fail();
+      clearTimeout(timeout);
+      idleTimer = window.setTimeout(dispose, 45_000);
+      resolve(data.result);
+    };
+    const transfer = [input.source.data.buffer];
+    if (input.thumbnail) transfer.push(input.thumbnail.data.buffer);
+    if (input.cloud) transfer.push(input.cloud.data.buffer);
+    worker.postMessage(input, transfer);
+  }));
+  queue = work.then(() => {}, () => {});
+  return work;
+}
+
+async function frame(result: MaskResult) {
+  const { image, left, top, width, height } = result;
+  const src = surface(image.width, image.height);
+  src.putImageData(image, 0, 0);
+  const scale = Math.min((CANVAS_W - 80) / width, (GROUND - 30) / height);
+  const out = surface(CANVAS_W, CANVAS_H);
+  out.drawImage(src.canvas, left, top, width, height, (CANVAS_W - width * scale) / 2, GROUND - height * scale, width * scale, height * scale);
+  return dataUrl(out.canvas);
+}
+
+async function processPhoto(src: PhotoInput, signal: AbortSignal, legacy = false) {
+  const ctx = await readPhoto(src);
+  signal.throwIfAborted();
+  const { width, height } = ctx.canvas;
+  const image = ctx.getImageData(0, 0, width, height);
+  let clear = 0;
+  for (let i = 3; i < image.data.length; i += 4) if (image.data[i] < 24) clear++;
+  const transparent = clear > width * height * 0.02;
+  const input: MaskInput = {
+    base: new URL("garage-ai/", new URL(import.meta.env.BASE_URL, document.baseURI)).href,
+    source: image,
+    kind: transparent ? (legacy ? "legacy" : "alpha") : "photo",
+  };
+
+  // Keep an unmasked, orientation-correct copy. Never flatten transparent uploads to JPEG.
+  const [original, cloud] = await Promise.all([
+    legacy && transparent ? undefined : dataUrl(ctx.canvas),
+    transparent ? undefined : cloudAlpha(ctx.canvas, signal),
+  ]);
+  signal.throwIfAborted();
+  if (!transparent) {
+    const small = surface(320, 320);
+    small.drawImage(ctx.canvas, 0, 0, 320, 320);
+    input.thumbnail = small.getImageData(0, 0, 320, 320);
+    input.cloud = cloud;
+  }
+  let mask;
+  try {
+    mask = await segment(input, signal);
+  } catch (error) {
+    if (legacy || signal.aborted) throw error;
+    return { original, warning: error instanceof Error ? error.message : NO_MASK };
+  }
+  if (!mask) return { original, warning: NO_MASK };
+  if (legacy && transparent && typeof src === "string" && width === CANVAS_W && height === CANVAS_H) {
+    // Don't recompress a healthy, already framed legacy photo.
+    return { url: src, original, method: mask.method };
+  }
+  const url = await frame(mask);
+  return { url, original, method: mask.method };
+}
+
+export async function cutoutCar(src: string): Promise<string | null> {
+  try { return (await processPhoto(src, new AbortController().signal)).url ?? null; }
+  catch { return null; }
+}
+
+const jobs = new Map<string, { controller: AbortController; work: Promise<Result> }>();
+const attempts = new Map<string, { key: string; error?: string }>();
+const keyOf = (v: Vehicle) => `${v.photoQuery}|${v.photoUrl?.length}|${v.photoUrl?.slice(-80)}`;
+
+export function cancelCarPhotoJobs(id: string) {
+  jobs.get(id)?.controller.abort();
+  attempts.delete(id);
+}
+
+export function photoIssue(v: Vehicle) {
+  const last = attempts.get(v.id);
+  return last?.key === keyOf(v) ? last.error : undefined;
+}
+
+export function cutoutFailureOf(id: string) {
+  return attempts.get(id)?.error ?? "";
+}
+
+export function originalPhoto(v: Vehicle) {
+  if (v.photoOriginal) return v.photoOriginal;
+  return LEGACY.test(v.photoQuery ?? "") ? undefined : v.photoUrl;
+}
+
+async function recoverOriginal(v: Vehicle): Promise<Candidate> {
+  const source = v.photoSource;
+  const query = (v.photoQuery ?? "").replace(LEGACY, "");
+  const manual = v.photoProvider === "manual" || query === "manual";
+  if (source && (/^data:image\//i.test(source) || /^https:\/\/(upload|thumb)\.wikimedia\.org\//i.test(source))) {
+    if (!manual && v.photoProvider === "ai" && (v.color || query.startsWith("edit:"))) {
+      try { return await editRealCarPhoto(source, v); } catch { /* Use the real reference instead. */ }
+    }
+    return { url: source, source, query, provider: manual ? "manual" : "commons" };
+  }
+  // A flattened, damaged personal upload cannot be reconstructed from its alpha channel.
+  if (manual || (!v.brand && !v.model && !v.brandEn)) throw new Error(NO_ORIGINAL);
+  if (v.photoProvider === "commons") {
+    const real = await resolveManualRealCarPhoto(v);
+    if (real) return real;
+  }
+  if (v.photoProvider === "ai" || v.photoProvider === "commons") return resolveAutomaticCarPhoto(v);
+  throw new Error(NO_ORIGINAL);
+}
+
+function runJob(id: string, prepare: () => Promise<Candidate>, restoring = false): Promise<Result> {
+  const before = getState().vehicles.find(v => v.id === id);
+  if (!before) return Promise.resolve({ cut: false, cancelled: true });
+  jobs.get(id)?.controller.abort();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const cancelled = { cut: false, cancelled: true };
+  const current = () => {
+    const now = getState().vehicles.find(v => v.id === id);
+    return !signal.aborted && now && now.photoUrl === before.photoUrl && now.photoQuery === before.photoQuery
+      && now.photoOriginal === before.photoOriginal && now.photoSource === before.photoSource
+      && now.brand === before.brand && now.model === before.model && now.color === before.color && now.year === before.year;
+  };
+
+  const task = async (): Promise<Result> => {
+    let candidate = await prepare();
+    if (!current()) return cancelled;
+    let result: Awaited<ReturnType<typeof processPhoto>>;
+    try {
+      result = await processPhoto(candidate.url, signal, candidate.legacy);
+    } catch (error) {
+      if (!candidate.legacy || signal.aborted || !(error instanceof Error) || error.message !== BAD_IMAGE) throw error;
+      result = { original: undefined, warning: BAD_IMAGE };
+    }
+    if (!current()) return cancelled;
+    if (!result.url && candidate.legacy) {
+      candidate = await recoverOriginal(before);
+      if (!current()) return cancelled;
+      result = await processPhoto(candidate.url, signal);
+    }
+    if (!current()) return cancelled;
+    if (!result.url) {
+      // Don't replace a working photo. A first upload can still be recovered after an outage.
+      if (!before.photoUrl && result.original) {
+        const saved = {
+          photoUrl: result.original, photoSource: candidate.source,
+          photoProvider: candidate.provider, photoQuery: candidate.query,
+        };
+        attempts.set(id, { key: keyOf({ ...before, ...saved }), error: SAVED_SOURCE });
+        updateItem("vehicles", id, saved);
+        return { cut: false, warning: SAVED_SOURCE };
+      }
+      throw new Error(result.warning || NO_MASK);
+    }
+    attempts.delete(id);
+    updateItem("vehicles", id, {
+      photoUrl: result.url,
+      photoOriginal: result.original,
+      photoProvider: candidate.provider,
+      photoSource: candidate.source,
+      photoQuery: `${MARK}${result.method}|${candidate.query}`,
+    });
+    return { cut: true, warning: candidate.editWarning };
+  };
+
+  const finished = task().catch((error): Result => {
+    if (!current()) return cancelled;
+    const warning = error instanceof Error ? error.message : NO_MASK;
+    if (restoring || (before.photoUrl && !isCutout(before) && !photoIssue(before))) {
+      attempts.set(id, { key: keyOf(before), error: warning });
+    }
+    return { cut: false, warning };
+  });
+  const aborted = new Promise<Result>(resolve => signal.addEventListener("abort", () => resolve(cancelled), { once: true }));
+  const work = trackGeneration(id, Promise.race([finished, aborted]).finally(() => {
+    if (jobs.get(id)?.controller === controller) jobs.delete(id);
+  }));
+  jobs.set(id, { controller, work });
+  return work;
+}
+
+export function generateCarPhoto(id: string, spec: CarSpec) {
+  return runJob(id, () => resolveAutomaticCarPhoto(spec));
+}
+
+export function saveOwnCarPhoto(id: string, src: PhotoInput) {
+  return runJob(id, async () => ({ url: src, provider: "manual", query: "manual" }));
+}
+
+export function ensureCarCutout(v: Vehicle, onlineRetry = false) {
+  if (!v.photoUrl || isCutout(v)) return null;
+  if (getState().vehicles.find(item => item.id === v.id)?.photoUrl !== v.photoUrl) return null;
+  const active = jobs.get(v.id);
+  if (active) return active.work;
+  const issue = photoIssue(v);
+  if (issue && (!onlineRetry || issue === NO_ORIGINAL)) return null;
+  const legacy = LEGACY.test(v.photoQuery ?? "");
+  const candidate: Candidate = {
+    url: v.photoOriginal || v.photoUrl,
+    source: v.photoSource,
+    provider: v.photoProvider,
+    query: (v.photoQuery ?? "").replace(LEGACY, ""),
+    legacy: legacy && !v.photoOriginal,
+  };
+  return runJob(v.id, async () => candidate, true);
 }
